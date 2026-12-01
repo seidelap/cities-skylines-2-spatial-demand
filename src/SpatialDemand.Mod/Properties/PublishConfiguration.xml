@@ -1,7 +1,0 @@
-<Publish>
-  <DisplayName Value="Spatial Demand" />
-  <ShortDescription Value="Experimental local demand: business type by site and a construction gate." />
-  <LongDescription>Early local demand prototype. Each capability can be switched Off, Observe or Apply. Requires in-game validation before release.</LongDescription>
-  <ModVersion Value="0.6.0" />
-  <AccessLevel Value="Private" />
-</Publish>

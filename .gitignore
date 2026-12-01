@@ -1,6 +1,0 @@
-bin/
-obj/
-*.user
-artifacts/
-src/SpatialDemand.Mod/Library/
-.DS_Store
