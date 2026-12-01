@@ -2,9 +2,7 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>SpatialDemand</AssemblyName>
-    <Version>0.5.0</Version>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <Version>0.6.0</Version>
     <PublishConfigurationPath>Properties/PublishConfiguration.xml</PublishConfigurationPath>
     <CSIIToolPath Condition="'$(CSIIToolPath)' == ''">$(CSII_TOOLPATH)</CSIIToolPath>
     <CSIIToolPath Condition="'$(CSIIToolPath)' == '' and '$(OS)' == 'Windows_NT'">$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'User'))</CSIIToolPath>
@@ -35,10 +33,7 @@
           DestinationFiles="@(SpatialDemandDeployFiles->'$(SpatialDemandDestination)\%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>
   <ItemGroup>
-    <!-- The installed Burst postprocessor cannot hash the merged 2.4.2 assembly. -->
-    <PackageReference Include="Lib.Harmony" Version="2.2.2" />
-    <None Include="../../licenses/Harmony-LICENSE.txt" Link="Harmony-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Compile the same tested core into the mod; Harmony is the only runtime dependency. -->
+    <!-- Compile the same tested core into the mod. There is no runtime dependency beyond the game. -->
     <Compile Include="../SpatialDemand.Core/*.cs" Link="Core/%(Filename)%(Extension)" />
     <Reference Include="Game" Private="false" />
     <Reference Include="Colossal.Core" Private="false" />

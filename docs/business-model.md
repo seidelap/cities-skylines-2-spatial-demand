@@ -1,11 +1,16 @@
-# Business choices, shopping and labor diagnostics
+# Business choices
+
+> **Version 0.6:** this capability is now `BusinessSites` (Off / Observe / Apply).
+> Its quoting code moved to the shared `BusinessQuotes` service, and the shopping and
+> labor diagnostics described in earlier versions were removed. Its behaviour is
+> otherwise unchanged from 0.4, and it will be reworked to use sales and costs
+> recorded near each site; see [the proposal](local-demand-proposal.md).
 
 The same small market evaluator serves retail, manufacturing and office activities.
 At each vacant compatible property it chooses the activity with the greatest
 positive projected surplus. No entry is an explicit option. Existing companies
 keep their original templates, employees, stock and accounts.
-Version 0.4 improves the observable price and stock inputs and adds two optional,
-read-only diagnostics. All 68 portable check groups passed on Mac and Windows, and
+Version 0.4 improved the observable price and stock inputs. All 68 portable check groups passed on Mac and Windows, and
 the real game build/postprocessing passed at revision `74c066f`. It is staged only;
 in-game acceptance remains pending. See [validation evidence](game-validation.md).
 
@@ -43,7 +48,7 @@ distance cutoff** within the bounded snapshot. It does not limit actual shopping
 
 Projected surplus is sales revenue minus delivered input cost, rent and wages.
 The game supplies production capacity and its existing education-based wage bill.
-The hypothetical labor auction does not replace that bill. Resource amounts follow
+Resource amounts follow
 the template's recipe. Candidate evaluation does not mutate the planning book. Committing a choice
 reserves its buyers and inputs before another site is evaluated.
 
@@ -82,46 +87,6 @@ entry frame are saved components. Reconciliation runs even with evaluation disab
   not by that diagnostic sector label. Extractors, storage and signature buildings
   are delegated to vanilla.
 
-## Optional shopping diagnostic
-
-`ShoppingEnabled` defaults off. For ordinary local retail searches it observes
-vanilla's completed winning route, quotes the selected seller, and checks a full
-basket against stock and household cash after the game's minimum shopping reserve.
-Logs separate price, embedded buying cost, service multiplier and estimated time
-cost. Route duration is assumed to be seconds; trip fares are not quoted, and
-checkout still applies its own rounding and stock changes.
-
-The portable `ShoppingMarket` can compare alternative baskets and reserve finite
-stock. The game adapter only receives one winning `PathInformation`, so it evaluates
-that offer rather than replacing the destination. Actual route choice, purchases
-and payments remain vanilla. Observation counters are not unique shopping trips.
-
-## Optional labor diagnostic
-
-`LaborEnabled` also defaults off. The portable `LaborMarket` uses individual bids:
-a firm offers only when marginal value minus gross wage beats leaving the slot
-empty at zero surplus, subject to the cash reserved for that slot. A worker accepts
-only an improvement in take-home pay minus commute over their outside option.
-Competing employers can raise wages; each worker and slot is matched at most once.
-The deterministic auction uses one currency unit of net pay per bid increment and
-reports whether its bounded run converged.
-
-The read-only adapter samples at most 128 active unemployed adult seekers,
-64 employers and 128 slots. Outside income is observed unemployment benefit only;
-incumbent job changes, leisure preferences and external job offers are not modeled.
-Employer cash is allocated once across vacancies after incumbent wages and rent,
-then reduced by estimated new input costs. Value ceilings use production at full
-efficiency and prefab prices, assuming output sells. They are not measured marginal
-sales. Commute is an estimated daily round trip using the shared speed/time value.
-These sampled forecasts are not a citywide equilibrium.
-
-**Forecast wages are not cims' actual salaries.** `Worker`, `Employee` and
-`WorkProvider` have no per-contract salary field in the inspected API. Vanilla's
-private payroll job also handles company debits, household credits, benefits,
-commuter rules, rounding and tax accrual; household/company income forecasts
-separately read its wage table. Coherent negotiated payroll requires those paths
-to agree. This diagnostic writes no jobs, wages or money and has no Apply switch.
-
 ## Diagnostics and acceptance
 
 `business status` reports observed buyers, stock offers, sampled premises,
@@ -137,13 +102,7 @@ stock, workforce and renter registration after initialization. Test rejection,
 save/reload during entry, and disabling evaluation with a receipt outstanding.
 Do not infer a successful company spawn from a proposal log or compilation.
 
-Shopping logs identify the one vanilla route and use `applied=0`. Labor logs show
-hypothetical gross/net pay, commute, reserved cash, fill surplus and empty surplus,
-with `payroll=vanilla` and `applied=0`. A non-converged run emits status without
-presenting individual contracts as settled outcomes.
-
-Portable checks cover business no-entry, affordability, finite stock, freight
-quotes, shopping basket choice and labor scarcity/outside options. They do not test
-game initialization, serialization or payroll settlement. Housing and construction
-retain their separate [model](model.md), [construction notes](construction-model.md)
-and [in-game acceptance procedure](game-validation.md).
+Portable checks cover business no-entry, affordability, finite stock and freight
+quotes. They do not test game initialization or serialization. Construction has its
+own [notes](construction-model.md); see also the
+[in-game acceptance procedure](game-validation.md).

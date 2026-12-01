@@ -13,12 +13,8 @@ This establishes the intended scheduling mechanism, not successful runtime patch
 Game `PreDeserialize<T>` wrappers run before the Deserialize phase; there is no
 `SystemUpdatePhase.PreDeserialize` enum value in this installation.
 
-The bundled [Harmony 2.2.2 dependency](https://www.nuget.org/packages/Lib.Harmony/2.2.2)
-provides managed patching. Its [MIT license](../licenses/Harmony-LICENSE.txt) travels
-with the package. Default-off scope, covered salary consumers and limitations are
-listed in [shopping and payroll](shopping-payroll.md). The installed official
-Burst postprocessor rejected the merged 2.4.2 assembly while hashing its metadata;
-this older backend is pinned for compatibility, without bypassing postprocessing.
+Version 0.5 bundled the Harmony 2.2.2 patching library for negotiated payroll.
+Version 0.6 removed payroll, shopping routes and Harmony; nothing is patched.
 
 Version 0.4 also uses the pinned snapshot's
 [ResourceBuyerSystem](https://github.com/bworthy89/roadmod/blob/5b49a4fc0c572f2b5133df83083ebb4afe2f76a6/New%20folder/Game.Simulation/ResourceBuyerSystem.cs),

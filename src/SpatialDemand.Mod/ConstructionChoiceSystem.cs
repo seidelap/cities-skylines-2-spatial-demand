@@ -22,7 +22,7 @@ namespace SpatialDemand.Mod
     {
         private EntityQuery definitions, children, permits, buildings;
         private SimulationSystem simulation = null!;
-        private BusinessChoiceSystem business = null!;
+        private BusinessQuotes business = null!;
         private ConstructionHousingSystem housing = null!;
         private bool faulted;
         internal bool ForcedBatch;
@@ -30,22 +30,15 @@ namespace SpatialDemand.Mod
         private long proposed, funded, rejected, completed;
         private readonly Dictionary<string, long> reasons = new Dictionary<string, long>();
         private string lastQuote = "none";
-        internal bool CanGenerate => !faulted && Mod.Settings != null && Mod.Settings.ConstructionEnabled &&
-            Mod.Settings.ApplyConstruction && SettingsValid() && permits.IsEmptyIgnoreFilter;
-        internal bool HasPendingProject
-        {
-            get
-            {
-                using var data = permits.ToComponentDataArray<DevelopmentPermit>(Allocator.Temp);
-                return data.Any(p => p.Finished == 0);
-            }
-        }
+        // Forcing proposals past the citywide demand bars is a separate switch on top of Apply.
+        internal bool CanGenerate => !faulted && Mod.Settings != null && Mod.Settings.Construction == CapabilityMode.Apply &&
+            Mod.Settings.ConstructionIgnoresCitywideDemand && SettingsValid() && permits.IsEmptyIgnoreFilter;
 
         protected override void OnCreate()
         {
             base.OnCreate();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
-            business = World.GetOrCreateSystemManaged<BusinessChoiceSystem>();
+            business = World.GetOrCreateSystemManaged<BusinessQuotes>();
             housing = World.GetOrCreateSystemManaged<ConstructionHousingSystem>();
             // Vanilla spawn definitions carry Deleted as a cleanup marker. Excluding it
             // would silently miss every generated project.
@@ -62,10 +55,11 @@ namespace SpatialDemand.Mod
             var settings = Mod.Settings;
             bool reconcileDue = !permits.IsEmptyIgnoreFilter && unchecked(simulation.frameIndex - lastReconcile) >= 256;
             bool logDue = unchecked(simulation.frameIndex - lastLog) >= 4096;
-            if (!ForcedBatch && !reconcileDue && (faulted || settings == null || !settings.ConstructionEnabled ||
+            bool observing = settings != null && settings.Construction != CapabilityMode.Off;
+            if (!ForcedBatch && !reconcileDue && (faulted || !observing ||
                 (definitions.IsEmptyIgnoreFilter && !logDue))) return;
             EntityManager.CompleteAllTrackedJobs();
-            bool apply = settings != null && settings.ConstructionEnabled && settings.ApplyConstruction && !faulted;
+            bool apply = settings != null && settings.Construction == CapabilityMode.Apply && !faulted;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var roots = new List<Entity>();
             try
@@ -73,7 +67,7 @@ namespace SpatialDemand.Mod
                 // Receipts must reconcile even when evaluation is switched off.
                 if (reconcileDue)
                 { Reconcile(); lastReconcile = simulation.frameIndex; }
-                if (!ForcedBatch && (faulted || settings == null || !settings.ConstructionEnabled)) return;
+                if (!ForcedBatch && (faulted || !observing)) return;
                 using (var all = definitions.ToEntityArray(Allocator.Temp))
                     foreach (var entity in all) if (IsProject(entity)) roots.Add(entity);
                 bool valid = settings != null && SettingsValid();
@@ -150,10 +144,6 @@ namespace SpatialDemand.Mod
                     EntityManager.AddComponentData(receipt, new DevelopmentPermit { Prefab = definition.m_Prefab,
                         Position = position, Activity = activity, Frame = simulation.frameIndex,
                         ExpectedTenants = winner.Tenants.Count, Rent = winner.RentPerUnit });
-                    if (activity == Entity.Null)
-                        foreach (var person in prospects.Where(p => winner.Tenants.Contains(p.Household.Id)))
-                            if (!EntityManager.HasComponent<SavedPreferences>(person.Entity))
-                                EntityManager.AddComponentData(person.Entity, new SavedPreferences { Seed = person.Seed });
                     funded++;
                     Mod.Log.Info($"construction permitted proposal={winner.Project.Id}, activity={Id(activity)}; one-project pipeline reserved, no money debited or lease guaranteed");
                 }
@@ -245,8 +235,8 @@ namespace SpatialDemand.Mod
         }
 
         private static bool SettingsValid() => Mod.Settings!.ConstructionCostPerCell > 0 && Mod.Settings.ConstructionPaybackDays > 0 &&
-            Mod.Settings.ConstructionTravelKph > 0 && !float.IsInfinity(Mod.Settings.ConstructionTravelKph) &&
-            Mod.Settings.BusinessRangeMetres >= 0 && Mod.Settings.ShoppingTimeValuePerHour >= 0 && !float.IsInfinity(Mod.Settings.ShoppingTimeValuePerHour);
+            Mod.Settings.TravelSpeedKph > 0 && !float.IsInfinity(Mod.Settings.TravelSpeedKph) &&
+            Mod.Settings.BusinessRangeMetres >= 0 && Mod.Settings.TravelTimeValuePerHour >= 0 && !float.IsInfinity(Mod.Settings.TravelTimeValuePerHour);
         private static long Id(Entity e) => ((long)e.Version << 32) | (uint)e.Index;
         private static Entity FromId(long id) => new Entity { Index = (int)id, Version = (int)(id >> 32) };
     }

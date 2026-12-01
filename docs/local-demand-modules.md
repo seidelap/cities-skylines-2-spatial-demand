@@ -9,7 +9,17 @@ this branch. How the game schedules and reads things is from the November 2025
 decompiled source snapshot listed in [api-references.md](api-references.md), not the
 current game.
 
-## How the mod is called today
+## Progress
+
+- **Step 1 is done (version 0.6), untested in the game.** Shopping, labor, payroll,
+  Harmony, saved household preferences and the housing choice override are removed.
+  Each remaining capability has one Off / Observe / Apply setting, and construction's
+  citywide-demand bypass is a separate switch. Business quoting moved into a shared
+  read-only `BusinessQuotes` service, so construction no longer calls the business
+  capability, and business no longer asks construction about pending projects.
+- The tables below describe the code as it was in 0.5, before step 1.
+
+## How the mod was called in 0.5
 
 Everything starts in `Mod.OnLoad` in [Mod.cs](../src/SpatialDemand.Mod/Mod.cs), which
 registers each system against a game system and phase. The game then calls each
@@ -40,7 +50,7 @@ any machine.
 | [Settings.cs](../src/SpatialDemand.Mod/Settings.cs) | Options for housing, business, shopping, labor, construction | Replace with one Off / Observe / Apply switch per capability, plus step size and bounds, floor land value, seeker window | Every system reads it | Old saved settings keys become unused |
 | [BusinessChoiceSystem.cs](../src/SpatialDemand.Mod/BusinessChoiceSystem.cs) | Every 256 frames, scans 16 vacant premises, scores types from in-flight orders, and in Apply creates one extra company a day | Run every 16 frames before the game's commercial and industrial property searches. For each company seeking premises, pick the best-margin site and submit the rent request. Keep the code that lists compatible types with capacity, wages and rent. Remove company creation, the order snapshot and the daily cap | The game; `ConstructionChoiceSystem` calls it for business fill prices | See "Rent request" below |
 | [BusinessMarket.cs](../src/SpatialDemand.Core/BusinessMarket.cs) | Scores a business type from current buy orders and straight-line freight | Score from sales and input costs recorded nearby. Keep the type and site records and the pick-the-best routine | `BusinessChoiceSystem`, `ConstructionChoiceSystem` | Changes which type wins a site and every business fill price |
-| [HousingChoiceSystem.cs](../src/SpatialDemand.Mod/HousingChoiceSystem.cs) | Reads completed home searches and, in Apply, replaces the game's choice | Becomes read-only: record each searching household (income, size, workplace) into a rolling window. Stop submitting moves | The game; `ConstructionHousingSystem` calls its `TryOffer` | None once read-only; the game's home choice is untouched |
+| `HousingChoiceSystem.cs` | Read completed home searches and, in Apply, replaced the game's choice | **Done in step 1:** removed. Its home-offer reader moved to [HomeOffers.cs](../src/SpatialDemand.Mod/HomeOffers.cs). The seeker recorder will be a new module in step 4 | — | The game's home choice is untouched |
 | [HousingMarket.cs](../src/SpatialDemand.Core/HousingMarket.cs) | Households choose in turn among homes with limited capacity | Keep as the move-in projection. Remove moving cost and the waiting option as written | `HousingChoiceSystem` today; the projection afterwards | Feeds fill prices and land value steps |
 | [Housing.cs](../src/SpatialDemand.Core/Housing.cs) | Household and home records; scores space minus rent share minus travel time | Keep the records. Replace the score with one supplied by the game's happiness functions, and the budget rule with the game's per-density affordability limit | `HousingMarket`, `DevelopmentMarket`, both housing systems | Every housing result changes |
 | [ConstructionHousingSystem.cs](../src/SpatialDemand.Mod/ConstructionHousingSystem.cs) | Samples 512 households and 32 vacancies, estimates travel by straight line | Build the projection's inputs: recorded seekers, free units, units under construction, the proposal. Keep the travel estimate for proposed buildings | `ConstructionChoiceSystem` only | Feeds the construction decision |
@@ -199,7 +209,7 @@ The mod deletes proposals it rejects before the game turns them into buildings.
    project file. The mod should load and do nothing.
 2. Add site records and nearby averaging, read-only, with logs.
 3. Rework business scoring and `BusinessChoiceSystem`, observe mode first.
-4. Add the home score adapter and turn `HousingChoiceSystem` into the seeker recorder.
+4. Add the home score adapter and a new seeker recorder.
 5. Add market land value, observe mode first (log beside the game's value).
 6. Rework the construction path: fill price, the gate, then bypass.
 7. Demand display.

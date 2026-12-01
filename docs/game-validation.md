@@ -1,5 +1,10 @@
 # In-game acceptance: housing smoke tests passed; business and construction tests pending
 
+> **Version 0.6 is untested in the game and has not been compiled against it.** The
+> records below are for 0.2 to 0.5. The housing, shopping and wage features they test
+> were removed in 0.6, and their saved data types no longer exist, so test saves made
+> with those versions should be treated as disposable.
+
 ## Version 0.5 — comparable routes and negotiated payroll
 
 All **69 portable check groups passed on Mac and Windows**. The final actual-game

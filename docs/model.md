@@ -1,5 +1,11 @@
 # Housing model
 
+> **Retired in version 0.6.** The housing choice override that used this model was
+> removed: households choose homes the way the game has them choose, by its own
+> happiness-based score. The valuation below is still used inside construction
+> forecasts until that is reworked around the game's home score; see
+> [the proposal](local-demand-proposal.md).
+
 The unit of choice is a household because Cities: Skylines II rents dwellings to
 households. Individual citizens supply the seed when a household is first observed;
 the resulting seed is saved on the household when application is enabled. The seed

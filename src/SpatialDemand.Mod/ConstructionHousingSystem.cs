@@ -22,7 +22,6 @@ namespace SpatialDemand.Mod
     {
         private EntityQuery households, vacancies, economy;
         private TaxSystem tax = null!;
-        private HousingChoiceSystem housing = null!;
         private int cursor;
 
         internal sealed class Prospect
@@ -36,7 +35,7 @@ namespace SpatialDemand.Mod
             {
                 // Same explicit approximation for the proposed and incumbent homes.
                 // No employed member means no work commute; schools/services are not modeled.
-                double speed = Mod.Settings!.ConstructionTravelKph / 3.6;
+                double speed = Mod.Settings!.TravelSpeedKph / 3.6;
                 return (float)(Workplaces.Count == 0 ? 0 : Workplaces.Max(p => math.distance(p.xz, position.xz)) / speed);
             }
         }
@@ -45,7 +44,6 @@ namespace SpatialDemand.Mod
         {
             base.OnCreate();
             tax = World.GetOrCreateSystemManaged<TaxSystem>();
-            housing = World.GetOrCreateSystemManaged<HousingChoiceSystem>();
             households = GetEntityQuery(ComponentType.ReadOnly<Game.Citizens.Household>(), ComponentType.ReadOnly<HouseholdCitizen>(),
                 ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Temp>(), ComponentType.Exclude<TouristHousehold>(),
                 ComponentType.Exclude<CommuterHousehold>(), ComponentType.Exclude<MovingAway>());
@@ -72,7 +70,7 @@ namespace SpatialDemand.Mod
             {
                 var entity = people[(cursor + i) % people.Length];
                 var members = EntityManager.GetBuffer<HouseholdCitizen>(entity, true);
-                if (members.Length == 0 || EntityManager.HasComponent<PendingHome>(entity)) continue;
+                if (members.Length == 0) continue;
                 var prospect = new Prospect { Entity = entity };
                 bool known = true;
                 foreach (var member in members)
@@ -87,14 +85,13 @@ namespace SpatialDemand.Mod
                     prospect.Workplaces.Add(EntityManager.GetComponentData<Game.Objects.Transform>(workplace).m_Position);
                 }
                 if (!known) continue; // Unlocated jobs do not become zero-minute commutes.
-                if (EntityManager.HasComponent<SavedPreferences>(entity)) prospect.Seed = EntityManager.GetComponentData<SavedPreferences>(entity).Seed;
                 int income = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref parameters, rates);
                 prospect.Household = new Core.Household(Id(entity), members.Length, Math.Max(0, income), Preferences.FromSeed(prospect.Seed));
                 Entity current = EntityManager.HasComponent<PropertyRenter>(entity)
                     ? EntityManager.GetComponentData<PropertyRenter>(entity).m_Property : Entity.Null;
                 if (current != Entity.Null)
                 {
-                    if (!EntityManager.HasComponent<Game.Objects.Transform>(current) || !housing.TryOffer(entity, current, current,
+                    if (!EntityManager.HasComponent<Game.Objects.Transform>(current) || !HomeOffers.TryOffer(EntityManager, entity, current, current,
                         prospect.Travel(EntityManager.GetComponentData<Game.Objects.Transform>(current).m_Position), out var home)) continue;
                     var value = Housing.Evaluate(prospect.Household, new HomeOffer(home.Id, home.Rent, home.Space, home.TravelSeconds, 1));
                     if (!value.Feasible) continue;
@@ -106,7 +103,7 @@ namespace SpatialDemand.Mod
                 {
                     if (building == current) continue;
                     var position = EntityManager.GetComponentData<Game.Objects.Transform>(building).m_Position;
-                    if (housing.TryOffer(entity, building, Entity.Null, prospect.Travel(position), out var offer))
+                    if (HomeOffers.TryOffer(EntityManager, entity, building, Entity.Null, prospect.Travel(position), out var offer))
                         prospect.Outside = Math.Max(prospect.Outside, Housing.Evaluate(prospect.Household, offer).Utility - 0.05);
                 }
                 result.Add(prospect);

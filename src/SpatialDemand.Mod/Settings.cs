@@ -6,55 +6,49 @@ using Game.Settings;
 
 namespace SpatialDemand.Mod
 {
+    public enum CapabilityMode { Off, Observe, Apply }
+
+    // One self-contained capability per group. Each has its own Off / Observe / Apply
+    // setting: Off hands the decision back to the game, Observe only logs, Apply acts.
+    // Capabilities not yet built have no setting, so nothing here promises behaviour
+    // that does not exist.
     [FileLocation("SpatialDemand")]
-    [SettingsUIGroupOrder("Housing", "Business", "Construction", "Diagnostics")]
-    [SettingsUIShowGroupName("Housing", "Business", "Construction", "Diagnostics")]
+    [SettingsUIGroupOrder(BusinessGroup, ConstructionGroup, EstimatesGroup)]
+    [SettingsUIShowGroupName(BusinessGroup, ConstructionGroup, EstimatesGroup)]
     public sealed class Settings : ModSetting
     {
+        public const string Section = "Main";
+        public const string BusinessGroup = "Business";
+        public const string ConstructionGroup = "Construction";
+        public const string EstimatesGroup = "Estimates";
+
         public Settings(IMod mod) : base(mod) { SetDefaults(); }
 
-        [SettingsUISection("Main", "Housing")]
-        public bool Enabled { get; set; }
-
-        [SettingsUISection("Main", "Housing")]
-        public bool ApplyChoices { get; set; }
-
-        [SettingsUISection("Main", "Business")]
-        public bool BusinessEnabled { get; set; }
-        [SettingsUISection("Main", "Business")]
-        public bool ApplyBusinessChoices { get; set; }
-        [SettingsUISection("Main", "Business")]
+        [SettingsUISection(Section, BusinessGroup)]
+        public CapabilityMode BusinessSites { get; set; }
+        [SettingsUISection(Section, BusinessGroup)]
         public int BusinessRangeMetres { get; set; }
-        [SettingsUISection("Main", "Diagnostics")]
-        public bool ShoppingEnabled { get; set; }
-        [SettingsUISection("Main", "Diagnostics")]
-        public bool ApplyShoppingChoices { get; set; }
-        [SettingsUISection("Main", "Diagnostics")]
-        public bool LaborEnabled { get; set; }
-        [SettingsUISection("Main", "Diagnostics")]
-        public bool ApplyNegotiatedWages { get; set; }
-        [SettingsUISection("Main", "Diagnostics")]
-        public float ShoppingTimeValuePerHour { get; set; }
 
-        [SettingsUISection("Main", "Construction")]
-        public bool ConstructionEnabled { get; set; }
-        [SettingsUISection("Main", "Construction")]
-        public bool ApplyConstruction { get; set; }
-        [SettingsUISection("Main", "Construction")]
+        [SettingsUISection(Section, ConstructionGroup)]
+        public CapabilityMode Construction { get; set; }
+        [SettingsUISection(Section, ConstructionGroup)]
+        public bool ConstructionIgnoresCitywideDemand { get; set; }
+        [SettingsUISection(Section, ConstructionGroup)]
         public int ConstructionCostPerCell { get; set; }
-        [SettingsUISection("Main", "Construction")]
+        [SettingsUISection(Section, ConstructionGroup)]
         public int ConstructionPaybackDays { get; set; }
-        [SettingsUISection("Main", "Construction")]
-        public float ConstructionTravelKph { get; set; }
+
+        [SettingsUISection(Section, EstimatesGroup)]
+        public float TravelTimeValuePerHour { get; set; }
+        [SettingsUISection(Section, EstimatesGroup)]
+        public float TravelSpeedKph { get; set; }
 
         public override void SetDefaults()
         {
-            Enabled = true; ApplyChoices = false; BusinessEnabled = true;
-            ApplyBusinessChoices = false; BusinessRangeMetres = 0;
-            ShoppingEnabled = false; LaborEnabled = false; ShoppingTimeValuePerHour = 1;
-            ApplyShoppingChoices = false; ApplyNegotiatedWages = false;
-            ConstructionEnabled = false; ApplyConstruction = false;
-            ConstructionCostPerCell = 1000; ConstructionPaybackDays = 32; ConstructionTravelKph = 30;
+            BusinessSites = CapabilityMode.Observe; BusinessRangeMetres = 0;
+            Construction = CapabilityMode.Off; ConstructionIgnoresCitywideDemand = false;
+            ConstructionCostPerCell = 1000; ConstructionPaybackDays = 32;
+            TravelTimeValuePerHour = 1; TravelSpeedKph = 30;
         }
     }
 
@@ -66,41 +60,33 @@ namespace SpatialDemand.Mod
             Dictionary<string, int> indexCounts) => new Dictionary<string, string>
         {
             [settings.GetSettingsLocaleID()] = "Spatial Demand",
-            [settings.GetOptionTabLocaleID("Main")] = "Main",
-            [settings.GetOptionGroupLocaleID("Housing")] = "Housing",
-            [settings.GetOptionGroupLocaleID("Business")] = "Business entry",
-            [settings.GetOptionGroupLocaleID("Diagnostics")] = "Shopping and labor diagnostics",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ShoppingEnabled))] = "Explain shopping prices and trips",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ShoppingEnabled))] = "Request comparable walking routes to stocked shops and compare basket price plus travel time. Observe leaves the existing shopping trip unchanged.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ApplyShoppingChoices))] = "Choose walking shopping trips (experimental)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ApplyShoppingChoices))] = "For supported full-basket pedestrian searches, compare up to eight real routes and hand the complete winning route to the game's purchase system. One held search at a time; unsupported or interrupted searches retain the original route. Requires shopping evaluation.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.LaborEnabled))] = "Evaluate hypothetical wage offers",
-            [settings.GetOptionDescLocaleID(nameof(Settings.LaborEnabled))] = "Compare workers' outside options with employers' hiring budgets, current wages and the option of leaving a job empty. Job changes are forecasts only; the separate wage option can apply qualified retention raises.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ApplyNegotiatedWages))] = "Apply negotiated retention wages (unavailable)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ApplyNegotiatedWages))] = "Temporarily unavailable after an in-game pathfinding crash. This option has no effect: payroll hooks are not installed, salaries remain vanilla and saved agreements stay dormant. Hypothetical labor evaluation remains available.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ShoppingTimeValuePerHour))] = "Estimated value of travel time (currency/hour)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ShoppingTimeValuePerHour))] = "Shared time preference for shopping, business retail forecasts and labor diagnostics. This is not a fare or cash debit. Estimates use the configured commute speed; actual game routing remains in control.",
-            [settings.GetOptionGroupLocaleID("Construction")] = "Construction (experimental)",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ConstructionEnabled))] = "Evaluate construction projects",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ConstructionEnabled))] = "Forecast tenant-supported rents before a zoned building is created. Observe leaves construction unchanged. Both construction switches start off; this adapter still requires in-game validation.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ApplyConstruction))] = "Require tenant-backed construction (experimental)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ApplyConstruction))] = "Bypass the demand threshold for zoned proposals, then allow only the best project whose forecast rents repay its costs. At most one project at a time and per game day. Forecasts do not guarantee occupancy or change actual rents. Existing households and local stocks are required; an empty city may wait indefinitely. Use an established disposable test city.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ConstructionCostPerCell))] = "Fallback construction cost per zoning cell",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ConstructionCostPerCell))] = "Planning assumption used when a building prefab has no positive construction cost. No money is withdrawn by this prototype.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ConstructionPaybackDays))] = "Required payback horizon (game days)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ConstructionPaybackDays))] = "Forecast rent after upkeep must repay construction within this horizon. Business current orders are treated as a daily sales proxy, not measured recurring demand.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ConstructionTravelKph))] = "Estimated travel speed (km/h)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ConstructionTravelKph))] = "Shared straight-line estimate for construction home comparisons, retail forecasts and labor diagnostics. It does not establish road access or predict the eventual routed choice.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.BusinessEnabled))] = "Evaluate new businesses",
-            [settings.GetOptionDescLocaleID(nameof(Settings.BusinessEnabled))] = "Compare compatible activities at vacant premises using current buyers and local supplier stock. Log proposals and reasons for rejection.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ApplyBusinessChoices))] = "Open selected businesses (experimental)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ApplyBusinessChoices))] = "Create at most one additional company per game day using its chosen activity. Vanilla entry remains active. Use a disposable test city.",
+            [settings.GetOptionTabLocaleID(Settings.Section)] = "Main",
+            [settings.GetOptionGroupLocaleID(Settings.BusinessGroup)] = "Business type by site",
+            [settings.GetOptionGroupLocaleID(Settings.ConstructionGroup)] = "Construction (experimental)",
+            [settings.GetOptionGroupLocaleID(Settings.EstimatesGroup)] = "Shared estimates",
+
+            [settings.GetEnumValueLocaleID(CapabilityMode.Off)] = "Off (game decides)",
+            [settings.GetEnumValueLocaleID(CapabilityMode.Observe)] = "Observe (log only)",
+            [settings.GetEnumValueLocaleID(CapabilityMode.Apply)] = "Apply",
+
+            [settings.GetOptionLabelLocaleID(nameof(Settings.BusinessSites))] = "Business type by site",
+            [settings.GetOptionDescLocaleID(nameof(Settings.BusinessSites))] = "Compare compatible business types at vacant premises. Off leaves business entry entirely to the game. Observe logs proposals and reasons. Apply opens at most one additional company per game day; the game's own entry continues. Use a disposable test city.",
             [settings.GetOptionLabelLocaleID(nameof(Settings.BusinessRangeMetres))] = "Optional forecast distance limit (metres; 0 means none)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.BusinessRangeMetres))] = "Default zero compares the bounded supplier/buyer sample without a hard distance cutoff. Offers compete on cost including transport. Positive values limit the forecast only, not actual cim shopping.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.Enabled))] = "Evaluate housing choices",
-            [settings.GetOptionDescLocaleID(nameof(Settings.Enabled))] = "Compare reachable homes using each household's preferences. Results are recorded in the mod log.",
-            [settings.GetOptionLabelLocaleID(nameof(Settings.ApplyChoices))] = "Apply housing choices (experimental)",
-            [settings.GetOptionDescLocaleID(nameof(Settings.ApplyChoices))] = "Let supported searches use the new choices. Off observes only. This first version still needs in-game validation; use a test city."
+            [settings.GetOptionDescLocaleID(nameof(Settings.BusinessRangeMetres))] = "Zero compares the bounded supplier and buyer sample without a distance cutoff. Positive values limit the forecast only.",
+
+            [settings.GetOptionLabelLocaleID(nameof(Settings.Construction))] = "Construction gate",
+            [settings.GetOptionDescLocaleID(nameof(Settings.Construction))] = "Forecast tenant-supported rents before a zoned building is created. Off leaves construction to the game. Observe logs forecasts. Apply lets only the best project whose forecast rents repay its costs go ahead, one at a time and at most one per game day. Forecasts do not guarantee occupancy.",
+            [settings.GetOptionLabelLocaleID(nameof(Settings.ConstructionIgnoresCitywideDemand))] = "Ignore the citywide demand bars",
+            [settings.GetOptionDescLocaleID(nameof(Settings.ConstructionIgnoresCitywideDemand))] = "Only with the construction gate on Apply: let the game propose buildings even when its citywide demand bar is empty, and rely on the gate alone. Off keeps the game's demand bars as the pace of construction.",
+            [settings.GetOptionLabelLocaleID(nameof(Settings.ConstructionCostPerCell))] = "Fallback construction cost per zoning cell",
+            [settings.GetOptionDescLocaleID(nameof(Settings.ConstructionCostPerCell))] = "Planning assumption used when a building prefab has no positive construction cost. No money is withdrawn.",
+            [settings.GetOptionLabelLocaleID(nameof(Settings.ConstructionPaybackDays))] = "Required payback horizon (game days)",
+            [settings.GetOptionDescLocaleID(nameof(Settings.ConstructionPaybackDays))] = "Forecast rent after upkeep must repay construction within this horizon.",
+
+            [settings.GetOptionLabelLocaleID(nameof(Settings.TravelTimeValuePerHour))] = "Estimated value of travel time (currency/hour)",
+            [settings.GetOptionDescLocaleID(nameof(Settings.TravelTimeValuePerHour))] = "Shared by business retail forecasts. A preference, not a fare or cash debit.",
+            [settings.GetOptionLabelLocaleID(nameof(Settings.TravelSpeedKph))] = "Estimated travel speed (km/h)",
+            [settings.GetOptionDescLocaleID(nameof(Settings.TravelSpeedKph))] = "Shared straight-line estimate for construction home comparisons and retail forecasts. It does not prove road access.",
         };
         public void Unload() { }
     }

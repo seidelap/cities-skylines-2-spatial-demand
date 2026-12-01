@@ -1,5 +1,11 @@
 # Tenant-backed construction prototype
 
+> **Version 0.6:** this capability is now `Construction` (Off / Observe / Apply).
+> Apply no longer bypasses the citywide demand threshold on its own: that needs the
+> separate `ConstructionIgnoresCitywideDemand` switch as well. With the switch off,
+> Apply gates the proposals the game makes under its own demand bars. The gate will
+> be reworked around the fill price; see [the proposal](local-demand-proposal.md).
+
 **Implementation status:** all 59 portable tests pass on Mac and Windows. The new
 game adapter compiled and passed official postprocessing against installed game
 1.6.0f1 with zero warnings/errors and was deployed on September 8, 2026 at 20:52 UTC.
@@ -40,8 +46,8 @@ companies may occupy it first. Forecast activity is not a binding advance tenanc
 
 ## Before construction, not demolition after construction
 
-Observe evaluates vanilla's proposed buildings without changing them. Apply uses
-the existing `ZoneSpawnSystem` to find geometrically eligible lot/building
+Observe evaluates vanilla's proposed buildings without changing them. With the
+bypass switch on, Apply uses the existing `ZoneSpawnSystem` to find geometrically eligible lot/building
 proposals, temporarily setting its public `debugFastSpawn` flag while jobs capture
 their inputs. A matching system restores the previous value immediately after
 that update. Both use the game's 16-frame interval and offset 13.
@@ -55,7 +61,7 @@ forced batch if Apply is switched off before definitions arrive; that batch is
 cancelled. If no definitions were produced, this conservative latch can cancel the
 next eligible vanilla batch after switching off, then clears.
 
-The demand threshold is bypassed in Apply, but vanilla's shortlist still ranks and
+With the bypass switch on, the demand threshold is skipped, but vanilla's shortlist still ranks and
 samples candidates using its own scores. This is not exhaustive optimization over
 every possible zoned lot or building. The engine API and phase ordering above need
 verification against the installed build. Other mods that create matching growable

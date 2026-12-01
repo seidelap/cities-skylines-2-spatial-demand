@@ -9,6 +9,9 @@ using Unity.Entities;
 
 namespace SpatialDemand.Mod
 {
+    // Each capability is a self-contained system with its own Off / Observe / Apply
+    // setting. Shared read-only services (BusinessQuotes, ConstructionHousingSystem)
+    // are created on demand by the capabilities that use them and are not scheduled.
     public sealed class Mod : IMod
     {
         internal static readonly ILog Log = LogManager.GetLogger("SpatialDemand").SetShowsErrorsInUI(false);
@@ -20,27 +23,22 @@ namespace SpatialDemand.Mod
             Settings.RegisterInOptionsUI();
             GameManager.instance.localizationManager.AddSource("en-US", new Locale(Settings));
             AssetDatabase.global.LoadSettings("SpatialDemand", Settings, new Settings(this));
-            updateSystem.UpdateBefore<HousingChoiceSystem, HouseholdFindPropertySystem>(SystemUpdatePhase.GameSimulation);
+            // Capability: business type by site.
             updateSystem.UpdateAt<BusinessChoiceSystem>(SystemUpdatePhase.GameSimulation);
-            updateSystem.UpdateBefore<ShoppingChoiceSystem, ResourceBuyerSystem>(SystemUpdatePhase.GameSimulation);
-            updateSystem.UpdateBefore<Game.Serialization.PreDeserialize<ShoppingChoiceSystem>>(SystemUpdatePhase.Deserialize);
-            updateSystem.UpdateAfter<LaborChoiceSystem, WorkProviderSystem>(SystemUpdatePhase.GameSimulation);
+            // Capability: construction gate, with its optional citywide-demand bypass.
             updateSystem.UpdateBefore<ConstructionProposalSystem, ZoneSpawnSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAfter<ConstructionProposalRestoreSystem, ZoneSpawnSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateBefore<ConstructionChoiceSystem, GenerateObjectsSystem>(SystemUpdatePhase.Modification1);
-            NegotiatedPayrollHooks.Install();
-            Log.Info("Spatial Demand 0.5: comparable pedestrian shopping routes and optional negotiated retention wages. Purchase and payroll transactions remain game-owned. Shopping, wages and construction Apply are experimental.");
+            Log.Info("Spatial Demand 0.6: local demand foundation. Capabilities: business type by site and construction gate, each Off / Observe / Apply. Shopping, wages and housing choice stay with the game.");
         }
 
         public void OnDispose()
         {
             World.DefaultGameObjectInjectionWorld?.GetExistingSystemManaged<ConstructionProposalSystem>()?.Restore();
-            World.DefaultGameObjectInjectionWorld?.GetExistingSystemManaged<ShoppingChoiceSystem>()?.Restore();
             World.DefaultGameObjectInjectionWorld?.EntityManager.CompleteAllTrackedJobs();
-            NegotiatedPayrollHooks.Uninstall();
             Settings?.UnregisterInOptionsUI();
             Settings = null;
-            // No vanilla system is disabled; restore the temporary proposal flag above.
+            // No vanilla system is disabled; the temporary proposal flag is restored above.
         }
     }
 }
