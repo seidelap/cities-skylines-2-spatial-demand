@@ -88,6 +88,36 @@ count the zoned lots where that is true. Until the bars are replaced they keep
 showing the game's citywide number, which will be misleading once construction no
 longer follows it.
 
+## Every capability is self-contained and switchable
+
+This is a design rule, not a nicety. Each capability below is its own unit with its
+own setting, and the game must behave as vanilla for that capability when it is off.
+
+| Capability | Setting |
+|---|---|
+| Business type by site | Off / Observe / Apply |
+| Market land value | Off / Observe / Apply |
+| Construction by fill price | Off / Observe / Apply, with separate switches for ranking, the gate and bypassing the citywide bars |
+| Demand display | Off / On |
+| Later capabilities (see below) | Off / Observe / Apply each |
+
+- **Off means vanilla.** Turning a capability off hands that decision back to the
+  game and restores anything the capability changed: the zone preference weights,
+  ownership of land value, the fast-spawn flag.
+- **Observe changes nothing.** It logs what the capability would do beside what the
+  game did, so each one can be judged before it is trusted.
+- **No capability needs another to be applied.** They share read-only services (site
+  records, nearby averaging, the home score adapter, the move-in projection), which
+  never change the game. Business site choice and construction work with either the
+  game's land value or the market one.
+- **Each keeps its own saved data.** A save made with a capability on must still load
+  and run with it off.
+- **One exception to note.** The changed lot-ranking weights are tuned for market
+  land value, so they apply only while both that and construction ranking are on.
+- **Switching off mid-game has visible effects.** Handing land value back lets the
+  game's formula pull values to its own targets within about a day, and rents move
+  with them.
+
 ## How each building type behaves
 
 | Type | Who fills it and how they choose | Rent | When it gets built |
@@ -159,6 +189,28 @@ No Harmony patches, no disabled game systems and no mod-created companies are ne
 5. **Demand display.** Replace the bars and add a per-lot answer to "will this fill,
    and at what rent?".
 
+## Later capabilities
+
+Three more places where the game uses one citywide formula. Each would be a separate
+capability under the rule above: its own switch, vanilla when off, and no dependence
+on the others being applied. None is needed for the build order above.
+
+1. **Site-led company entry.** Today citywide demand per product decides which
+   company types go looking for premises, so the mod can only place types the city
+   already wants. This capability lets a vacant site call for its best type even
+   when the citywide number is zero. It requires the mod to create companies.
+2. **Outside trade prices with depth.** Today each product has one fixed outside
+   price at unlimited quantity. This capability makes the price fall as export
+   volume rises and rise as imports grow. It is self-contained and the older branch
+   already designed it.
+3. **Local wages.** Today pay is five fixed numbers, one per job level, citywide, so
+   every business type pays the same everywhere. This capability lets pay respond to
+   how hard jobs are to fill near a workplace. It is the most valuable for realism
+   and the riskiest: pay is read by eight game systems, and the earlier attempt on
+   this branch crashed in the live game.
+
+Left alone on purpose: service coverage, tourism, what households buy, and crime.
+
 ## What gets reused and what goes
 
 - **From the current branch:** mod scaffolding and build scripts; the code that lists
@@ -179,3 +231,5 @@ No Harmony patches, no disabled game systems and no mod-created companies are ne
 - Whether the home score's helpers behave the same in the current game.
 - Cost of the move-in projection in a large city.
 - Whether the land-value weights for construction should be flipped or set to zero.
+- Whether each capability really restores vanilla behaviour when switched off mid-game.
+- Which of the three later capabilities to build, and in what order.

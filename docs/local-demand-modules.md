@@ -37,7 +37,7 @@ any machine.
 | Module | Does today | Change | Called by | Downstream of the change |
 |---|---|---|---|---|
 | [Mod.cs](../src/SpatialDemand.Mod/Mod.cs) | Registers all systems; installs payroll hooks | New registration list; drop hook install and shopping restore | The game, at load and unload | Sets the order everything else runs in |
-| [Settings.cs](../src/SpatialDemand.Mod/Settings.cs) | Options for housing, business, shopping, labor, construction | Replace with observe/apply switches per stage, step size and bounds, floor land value, seeker window | Every system reads it | Old saved settings keys become unused |
+| [Settings.cs](../src/SpatialDemand.Mod/Settings.cs) | Options for housing, business, shopping, labor, construction | Replace with one Off / Observe / Apply switch per capability, plus step size and bounds, floor land value, seeker window | Every system reads it | Old saved settings keys become unused |
 | [BusinessChoiceSystem.cs](../src/SpatialDemand.Mod/BusinessChoiceSystem.cs) | Every 256 frames, scans 16 vacant premises, scores types from in-flight orders, and in Apply creates one extra company a day | Run every 16 frames before the game's commercial and industrial property searches. For each company seeking premises, pick the best-margin site and submit the rent request. Keep the code that lists compatible types with capacity, wages and rent. Remove company creation, the order snapshot and the daily cap | The game; `ConstructionChoiceSystem` calls it for business fill prices | See "Rent request" below |
 | [BusinessMarket.cs](../src/SpatialDemand.Core/BusinessMarket.cs) | Scores a business type from current buy orders and straight-line freight | Score from sales and input costs recorded nearby. Keep the type and site records and the pick-the-best routine | `BusinessChoiceSystem`, `ConstructionChoiceSystem` | Changes which type wins a site and every business fill price |
 | [HousingChoiceSystem.cs](../src/SpatialDemand.Mod/HousingChoiceSystem.cs) | Reads completed home searches and, in Apply, replaces the game's choice | Becomes read-only: record each searching household (income, size, workplace) into a rolling window. Stop submitting moves | The game; `ConstructionHousingSystem` calls its `TryOffer` | None once read-only; the game's home choice is untouched |
@@ -82,6 +82,40 @@ so old test saves should be treated as disposable.
 | Market land value (mod and core) | Holds one value per street segment and steps it | The game, in step with its own land value update | Vacancy, fill price for one more unit, neighbours for new streets | The game's land value on each segment; one saved value per segment |
 | Zone preference adjustment (mod) | Changes the three land-value weights used to rank lots | Once at load; restored at unload | Settings | The game's zone preference record |
 | Demand display (mod, last) | Shows where a profitable fill price exists | The game's interface update | Fill prices | Interface only |
+
+## Switches and isolation
+
+Each capability is self-contained and has its own Off / Observe / Apply setting, as
+set out in the proposal. In module terms:
+
+| Capability | Modules it owns | What it must restore when switched off |
+|---|---|---|
+| Business type by site | `BusinessChoiceSystem`, `BusinessMarket` | Nothing to restore; it stops submitting rent requests and the game's own search takes over. Pending receipts are still checked |
+| Market land value | Market land value system and its saved per-segment value | Hand segments back to the game's update, so its formula takes over again |
+| Construction by fill price | `ConstructionChoiceSystem`, `ConstructionProposalSystem`, `ConstructionHousingSystem`, fill price, zone preference adjustment | The zone preference weights and the fast-spawn flag; stop rejecting proposals |
+| Demand display | Demand display system | Nothing; interface only |
+
+- **Shared services are read-only.** Site records, nearby averaging, the home score
+  adapter, the seeker recorder and the move-in projection never write to the game,
+  so they can run whenever any capability needs them.
+- **No cross-calls between capabilities.** Today `BusinessChoiceSystem` asks
+  `ConstructionChoiceSystem` whether a project is pending, and construction calls
+  into business scoring. Capabilities should reach shared services only, never each
+  other's state.
+- **Cleanup still runs when off.** Checking receipts and restoring game data must
+  happen even with a capability switched off, as the current systems already do.
+- **Each capability faults alone.** An error in one disables that one and leaves the
+  others and the game running, which is the pattern the current systems use.
+
+### Later capabilities
+
+Each would add modules of its own and touch nothing above.
+
+| Capability | New modules | Writes | Main downstream effect |
+|---|---|---|---|
+| Site-led company entry | A company entry system; reuses the company creation code being removed from `BusinessChoiceSystem` | New company entities | The game's company spawner counts seeking companies per product, so the two must not double up |
+| Outside trade prices with depth | A trade price system and saved volume per product | Prices seen at outside connections | Changes import and export profit for every trading company |
+| Local wages | A wage system and saved pay per workplace | The wage each system reads | Eight game systems read pay; all must see the same figure |
 
 ## Downstream effects of each thing the mod writes
 
