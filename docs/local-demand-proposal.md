@@ -97,7 +97,7 @@ own setting, and the game must behave as vanilla for that capability when it is 
 |---|---|
 | Business type by site | Off / Observe / Apply |
 | Market land value | Off / Observe / Apply |
-| Construction by fill price | Off / Observe / Apply, with separate switches for ranking, the gate and bypassing the citywide bars |
+| Construction by fill price | Off / Observe / Apply, with a separate switch for bypassing the citywide bars |
 | Demand display | Off / On |
 | Later capabilities (see below) | Off / Observe / Apply each |
 
@@ -112,8 +112,12 @@ own setting, and the game must behave as vanilla for that capability when it is 
   game's land value or the market one.
 - **Each keeps its own saved data.** A save made with a capability on must still load
   and run with it off.
-- **One exception to note.** The changed lot-ranking weights are tuned for market
-  land value, so they apply only while both that and construction ranking are on.
+- **The lot-ranking weights belong to market land value.** The game ranks lots for
+  new buildings with land value as a penalty. Under market land value that would send
+  construction toward vacant streets, so the market land value capability changes the
+  weights whenever it is applied, and restores them when it is not. With the game's
+  own land value the weights stay as the game has them. Construction does not need to
+  be on.
 - **Switching off mid-game has visible effects.** Handing land value back lets the
   game's formula pull values to its own targets within about a day, and rents move
   with them.
@@ -172,7 +176,7 @@ own setting, and the game must behave as vanilla for that capability when it is 
 |---|---|---|
 | Business site choice | Run just before the game's company property search and submit the rent request for the chosen site. Same pattern the housing adapter used successfully in the live test. | Low |
 | Market land value | Make the game's segment update skip segments the mod owns, by swapping the list it runs over, so the overlay map keeps working. Fallback: overwrite after each update. | Medium: one write to a private field; can break on a patch |
-| Construction ranking | Change the three land-value weights in the zone preference settings so contested streets rank first. | Low, but the commercial weight is shared with company site scoring |
+| Lot ranking (part of market land value) | Change the land-value weights in the zone preference settings: residential and industrial positive, so contested streets rank first; commercial to zero, because the same weight also stands in for rent when the game places companies. | Low |
 | Construction gate | Reuse the existing interception of proposed buildings before they are created. | Medium: tested in observe mode only |
 | Bypassing the citywide bars | Reuse the temporary fast-spawn flag. | Medium: the same flag makes construction finish instantly if anything else reads it while set |
 
@@ -184,8 +188,8 @@ No Harmony patches, no disabled game systems and no mod-created companies are ne
    beside the game's for business sites, the market land value beside the game's, and
    the fill price for each proposed building. Change nothing.
 2. **Business type by site.** Shops first, then industry, then offices.
-3. **Market land value.** All rents follow.
-4. **Construction by fill price.** Ranking first, then the gate, then bypass the bars.
+3. **Market land value.** All rents follow, and lot ranking switches with it.
+4. **Construction by fill price.** The gate first, then bypass the bars.
 5. **Demand display.** Replace the bars and add a per-lot answer to "will this fill,
    and at what rent?".
 
@@ -230,6 +234,6 @@ Left alone on purpose: service coverage, tourism, what households buy, and crime
 - The length of the window for counting home seekers.
 - Whether the home score's helpers behave the same in the current game.
 - Cost of the move-in projection in a large city.
-- Whether the land-value weights for construction should be flipped or set to zero.
+- How strongly positive the residential and industrial ranking weights should be.
 - Whether each capability really restores vanilla behaviour when switched off mid-game.
 - Which of the three later capabilities to build, and in what order.

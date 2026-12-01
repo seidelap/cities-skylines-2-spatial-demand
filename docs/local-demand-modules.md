@@ -80,7 +80,7 @@ so old test saves should be treated as disposable.
 | Home score adapter (mod) | Scores a real or proposed home for a household using the game's happiness functions | The move-in projection | Building type, street coverage, pollution and noise maps, neighbours' crime, garbage, mail and utilities | Nothing |
 | Fill price (core) | Finds the highest rent at which a proposed building still fills | `ConstructionChoiceSystem`, land value steps | The projection | Nothing |
 | Market land value (mod and core) | Holds one value per street segment and steps it | The game, in step with its own land value update | Vacancy, fill price for one more unit, neighbours for new streets | The game's land value on each segment; one saved value per segment |
-| Zone preference adjustment (mod) | Changes the three land-value weights used to rank lots | Once at load; restored at unload | Settings | The game's zone preference record |
+| Zone preference adjustment (mod, part of market land value) | Changes the three land-value weights used to rank lots | Whenever market land value enters or leaves Apply, and at unload | Settings | The game's zone preference record |
 | Demand display (mod, last) | Shows where a profitable fill price exists | The game's interface update | Fill prices | Interface only |
 
 ## Switches and isolation
@@ -91,8 +91,8 @@ set out in the proposal. In module terms:
 | Capability | Modules it owns | What it must restore when switched off |
 |---|---|---|
 | Business type by site | `BusinessChoiceSystem`, `BusinessMarket` | Nothing to restore; it stops submitting rent requests and the game's own search takes over. Pending receipts are still checked |
-| Market land value | Market land value system and its saved per-segment value | Hand segments back to the game's update, so its formula takes over again |
-| Construction by fill price | `ConstructionChoiceSystem`, `ConstructionProposalSystem`, `ConstructionHousingSystem`, fill price, zone preference adjustment | The zone preference weights and the fast-spawn flag; stop rejecting proposals |
+| Market land value | Market land value system and its saved per-segment value; zone preference adjustment | Hand segments back to the game's update, so its formula takes over again; restore the zone preference weights |
+| Construction by fill price | `ConstructionChoiceSystem`, `ConstructionProposalSystem`, `ConstructionHousingSystem`, fill price | The fast-spawn flag; stop rejecting proposals |
 | Demand display | Demand display system | Nothing; interface only |
 
 - **Shared services are read-only.** Site records, nearby averaging, the home score
@@ -161,9 +161,13 @@ to a private field and can break on a patch.
 
 ### Zone preference weights
 
+Owned by market land value and applied only while it is applied. Residential and
+industrial become positive; commercial becomes zero.
+
 - **Lot ranking** is the intended effect: contested streets rank first.
-- **Commercial company site scoring** shares the commercial weight, so companies the
-  mod does not place would start preferring expensive land.
+- **Commercial company site scoring** shares the commercial weight, where it stands
+  in for rent. That is why commercial goes to zero rather than positive: companies
+  the game places stop avoiding expensive land, but do not seek it out.
 - **The zoning tool's suitability display** uses the same weights, so what it shows
   the player changes too.
 - The record is shared game data, so it must be restored when the mod unloads.
@@ -197,7 +201,7 @@ The mod deletes proposals it rejects before the game turns them into buildings.
 3. Rework business scoring and `BusinessChoiceSystem`, observe mode first.
 4. Add the home score adapter and turn `HousingChoiceSystem` into the seeker recorder.
 5. Add market land value, observe mode first (log beside the game's value).
-6. Rework the construction path: fill price, the gate, then the weights, then bypass.
+6. Rework the construction path: fill price, the gate, then bypass.
 7. Demand display.
 
 Each step can be compiled only on the Windows machine with the game installed. The
