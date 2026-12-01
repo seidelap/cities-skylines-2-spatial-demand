@@ -2,7 +2,7 @@
 
 Status: design outline agreed in discussion on 1 December 2026. Nothing here is built.
 Claims about how the game works were checked against the November 2025 decompiled
-source snapshot listed in [api-references.md](api-references.md), not against the
+source snapshot listed in [references](references.md), not against the
 current game (1.6.4f1, with a free update due 2 December 2026).
 
 ## The idea in one paragraph
@@ -215,18 +215,21 @@ on the others being applied. None is needed for the build order above.
 
 Left alone on purpose: service coverage, tourism, what households buy, and crime.
 
-## What gets reused and what goes
+## Starting point
 
-- **From the current branch:** mod scaffolding and build scripts; the code that lists
-  compatible business types for a building with capacity and wages; the routine where
-  households choose in turn among homes with limited capacity (with its scoring
-  swapped for the game's home score); the proposed-building interception; the
-  submit-then-verify receipt pattern.
-- **From the older branch:** the rule that units under construction count as supply;
-  the distance weighting for "nearby"; its tests for both.
-- **Removed:** the replacement housing utility, shopping routes, wage negotiation and
-  payroll hooks, the tenant-bid construction finance, and demand read from in-flight
-  orders.
+The mod is rebuilt from an empty tree rather than adapted from the earlier code. Only
+mechanics are carried over, each when a step needs it; the list is in
+[the module map](local-demand-modules.md#mechanics-to-copy-from-earlier-code).
+
+- **From the 0.5 code:** build tooling; listing the business types a building can
+  hold; households choosing in turn among homes with limited capacity (with the
+  game's home score instead of the old one); intercepting proposed buildings; the
+  submit-then-verify receipt.
+- **From the first prototype:** the rule that units under construction count as
+  supply, the distance weighting for "nearby", and its tests for both.
+- **Left behind:** the replacement housing utility, shopping routes, wage negotiation
+  and payroll hooks, the tenant-bid construction finance, and demand read from
+  in-flight orders.
 
 ## Open questions
 

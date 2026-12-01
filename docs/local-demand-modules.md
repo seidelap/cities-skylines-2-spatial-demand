@@ -1,121 +1,101 @@
 # Local demand model — modules, callers and downstream effects
 
-Companion to [local-demand-proposal.md](local-demand-proposal.md). It lists what
-changes in this repository to build that proposal, how each module is called, and
-what each change affects further down.
+Companion to [local-demand-proposal.md](local-demand-proposal.md). It lists the
+modules to build, how each is called, and what each write affects in the game.
 
-Nothing here is built. How the mod's own modules are called is read from the code on
-this branch. How the game schedules and reads things is from the November 2025
-decompiled source snapshot listed in [api-references.md](api-references.md), not the
-current game.
+This branch starts from an empty tree: the earlier code was deleted rather than
+adapted. A few of its mechanics are worth keeping; they are listed below and are
+copied in only when a step needs them. How the game schedules and reads things is
+from the source snapshot in [references](references.md), not the current game.
 
 ## Progress
 
-- **Step 1 is done (version 0.6), untested in the game.** Shopping, labor, payroll,
-  Harmony, saved household preferences and the housing choice override are removed.
-  Each remaining capability has one Off / Observe / Apply setting, and construction's
-  citywide-demand bypass is a separate switch. Business quoting moved into a shared
-  read-only `BusinessQuotes` service, so construction no longer calls the business
-  capability, and business no longer asks construction about pending projects.
-- The tables below describe the code as it was in 0.5, before step 1.
+- **Step 1, the foundation (version 0.6), is done and untested in the game.** Build
+  tooling, the project skeleton, the capability switch in the core with 14 portable
+  tests, the capability base system in the mod, and an entry point that registers
+  nothing yet. See [in-game checks](in-game-checks.md).
 
-## How the mod was called in 0.5
+## How the mod is called
 
-Everything starts in `Mod.OnLoad` in [Mod.cs](../src/SpatialDemand.Mod/Mod.cs), which
-registers each system against a game system and phase. The game then calls each
-system's `OnUpdate` on its interval.
+`Mod.OnLoad` registers each capability system against a game system and phase, and
+the game calls the system's update on its interval. Every capability derives from
+`CapabilitySystem`. On each update that base passes the capability's requested mode to
+`CapabilitySwitch`, which:
 
-| Module | Registered | Interval |
+- calls `Release` once whenever the capability leaves Apply, to undo what Apply changed;
+- calls `Maintain` every time, even when Off, for bookkeeping such as receipts;
+- calls `Run`, with apply on or off, unless the capability is Off;
+- turns only that capability Off for the session if any of these throws.
+
+`Mod.OnDispose` releases every capability still in Apply. Shared services are either
+plain classes in the core or mod systems that capabilities create on demand; they are
+not scheduled and never write to the game.
+
+## Modules
+
+### Foundation (done)
+
+| Module | Where | What it does |
 |---|---|---|
-| `HousingChoiceSystem` | Before the game's household home search | Every 16 frames |
-| `BusinessChoiceSystem` | In the main simulation phase | Every 256 frames |
-| `ShoppingChoiceSystem` | Before the game's purchase system; also before save loading | Every 16 frames |
-| `LaborChoiceSystem` | After the game's workplace system | Every 4,096 frames |
-| `ConstructionProposalSystem` and its restore partner | Immediately before and after the game's zone spawner | Every 16 frames, offset 13 |
-| `ConstructionChoiceSystem` | Before the game creates objects from definitions | Every frame |
-| `ConstructionHousingSystem` | Not scheduled; called directly by `ConstructionChoiceSystem` | On demand |
-| `NegotiatedPayrollHooks.Install()` | Called once from `OnLoad`; currently returns without patching | Once |
+| `CapabilitySwitch`, `CapabilityMode` | Core, [Capability.cs](../src/SpatialDemand.Core/Capability.cs) | The switching rule, tested on any machine |
+| `CapabilitySystem` | Mod, [CapabilitySystem.cs](../src/SpatialDemand.Mod/CapabilitySystem.cs) | Base for every capability: runs the switch, logs mode changes and faults, releases on unload |
+| `Mod` | Mod, [Mod.cs](../src/SpatialDemand.Mod/Mod.cs) | Entry point; registers capabilities |
+| Build tooling | [build-windows.ps1](../tools/build-windows.ps1), [SpatialDemand.Mod.csproj](../src/SpatialDemand.Mod/SpatialDemand.Mod.csproj) | Runs the core tests, builds against the installed game, stages safely and writes a manifest |
 
-The portable core in `src/SpatialDemand.Core` has no game references. The mod
-compiles the same source files in, and the test runner in `tests/` exercises them on
-any machine.
+### Shared services (read-only)
 
-## Existing modules
+| Module | What it does | Used by | Reads |
+|---|---|---|---|
+| Site records (mod) | Per street segment: the sales, costs and vacancy of what stands there. Refreshed on a slow interval after the game updates company statistics | Business type by site, market land value, construction | Each company's customers, income, buying cost, wages and rent paid; its recorded buy and sell cost per product; renters against capacity per building |
+| Nearby averaging (core) | Distance-weighted average of site records; units under construction count as supply | All three capabilities | Site records |
+| Home score adapter (mod) | Scores a real or proposed home for a household with the game's own happiness functions; a proposed building borrows its neighbours' crime, garbage, mail and utilities | Move-in projection | Building type, street coverage, pollution and noise maps, neighbouring buildings |
+| Seeker recorder (mod) | Remembers every household that looked for a home over a recent window, including those that left without one. Reads completed searches just before the game's home search uses them, and never changes them | Move-in projection | Household size, income, workplace |
+| Move-in projection (core) | Households take, in turn, the best-scoring home they can afford among free units, units under construction and the proposal | Fill price, market land value | Seeker recorder, home score adapter, site records |
+| Fill price (core) | The highest rent at which a proposed building still fills | Construction, market land value | Move-in projection; for business premises, the margin from nearby averaging |
 
-### Change
+### Capabilities
 
-| Module | Does today | Change | Called by | Downstream of the change |
+| Capability | Setting | Scheduled | `Run` does | `Release` restores |
 |---|---|---|---|---|
-| [Mod.cs](../src/SpatialDemand.Mod/Mod.cs) | Registers all systems; installs payroll hooks | New registration list; drop hook install and shopping restore | The game, at load and unload | Sets the order everything else runs in |
-| [Settings.cs](../src/SpatialDemand.Mod/Settings.cs) | Options for housing, business, shopping, labor, construction | Replace with one Off / Observe / Apply switch per capability, plus step size and bounds, floor land value, seeker window | Every system reads it | Old saved settings keys become unused |
-| [BusinessChoiceSystem.cs](../src/SpatialDemand.Mod/BusinessChoiceSystem.cs) | Every 256 frames, scans 16 vacant premises, scores types from in-flight orders, and in Apply creates one extra company a day | Run every 16 frames before the game's commercial and industrial property searches. For each company seeking premises, pick the best-margin site and submit the rent request. Keep the code that lists compatible types with capacity, wages and rent. Remove company creation, the order snapshot and the daily cap | The game; `ConstructionChoiceSystem` calls it for business fill prices | See "Rent request" below |
-| [BusinessMarket.cs](../src/SpatialDemand.Core/BusinessMarket.cs) | Scores a business type from current buy orders and straight-line freight | Score from sales and input costs recorded nearby. Keep the type and site records and the pick-the-best routine | `BusinessChoiceSystem`, `ConstructionChoiceSystem` | Changes which type wins a site and every business fill price |
-| `HousingChoiceSystem.cs` | Read completed home searches and, in Apply, replaced the game's choice | **Done in step 1:** removed. Its home-offer reader moved to [HomeOffers.cs](../src/SpatialDemand.Mod/HomeOffers.cs). The seeker recorder will be a new module in step 4 | — | The game's home choice is untouched |
-| [HousingMarket.cs](../src/SpatialDemand.Core/HousingMarket.cs) | Households choose in turn among homes with limited capacity | Keep as the move-in projection. Remove moving cost and the waiting option as written | `HousingChoiceSystem` today; the projection afterwards | Feeds fill prices and land value steps |
-| [Housing.cs](../src/SpatialDemand.Core/Housing.cs) | Household and home records; scores space minus rent share minus travel time | Keep the records. Replace the score with one supplied by the game's happiness functions, and the budget rule with the game's per-density affordability limit | `HousingMarket`, `DevelopmentMarket`, both housing systems | Every housing result changes |
-| [ConstructionHousingSystem.cs](../src/SpatialDemand.Mod/ConstructionHousingSystem.cs) | Samples 512 households and 32 vacancies, estimates travel by straight line | Build the projection's inputs: recorded seekers, free units, units under construction, the proposal. Keep the travel estimate for proposed buildings | `ConstructionChoiceSystem` only | Feeds the construction decision |
-| [DevelopmentMarket.cs](../src/SpatialDemand.Core/DevelopmentMarket.cs) | Tenant bids, payback period, project surplus | Replace with the fill-price search and the floor test. Its rent bisection can be reused | `ConstructionChoiceSystem`, `ConstructionHousingSystem` | Decides what gets built |
-| [ConstructionChoiceSystem.cs](../src/SpatialDemand.Mod/ConstructionChoiceSystem.cs) | Intercepts proposed buildings before creation; allows one project at a time and one per game day | Decide by fill price against the floor. Replace the one-project cap with counting units under construction as supply. Stop syncing all jobs every frame while waiting for a batch | The game, every frame; the proposal system reads its `CanGenerate` and sets `ForcedBatch`; `BusinessChoiceSystem` reads `HasPendingProject` | See "Proposed buildings" below |
-| [ConstructionProposalSystem.cs](../src/SpatialDemand.Mod/ConstructionProposalSystem.cs) | Sets the game's fast-spawn flag around the zone spawner so proposals appear without citywide demand | Keep, but only for the final stage that bypasses the citywide bars | The game; `Mod.OnDispose` restores the flag | See "Fast-spawn flag" below |
-| [ShoppingPriceQuote.cs](../src/SpatialDemand.Mod/ShoppingPriceQuote.cs) | Quotes a seller's price including its recorded buy cost | Keep the recorded-cost read; move it into the new site records | `BusinessChoiceSystem`, shopping code | None |
+| Business type by site | Off / Observe / Apply | Every 16 frames, just before the game's commercial and industrial property searches | For each company seeking premises, finds the best positive-margin site. Apply submits the rent request and turns off that company's own search; `Maintain` checks the receipts | Nothing; the game's search takes over |
+| Market land value | Off / Observe / Apply | Alongside the game's land value update; steps about once a game day | Holds one value per street segment and steps it. Apply writes it to the game, takes those segments out of the game's update, and sets the lot-ranking weights | Hands segments back to the game's formula; restores the weights |
+| Construction by fill price | Off / Observe / Apply, plus a separate switch to ignore the citywide demand bars | Every frame, just before the game creates buildings from proposals; the bypass pair runs around the zone spawner | Judges each proposed building by its fill price against the floor. Apply deletes rejected proposals | The fast-spawn flag; stops rejecting |
+| Demand display | Off / On | The game's interface update | Shows where a profitable fill price exists | Nothing |
 
-### Remove
+### Mechanics to copy from earlier code
 
-| Module | Why | What removing it affects |
+Source: commit `87e7144` on this branch, the last state before the rewrite.
+
+| Mechanic | File there | Needed by |
 |---|---|---|
-| [ShoppingChoiceSystem.cs](../src/SpatialDemand.Mod/ShoppingChoiceSystem.cs), [ShoppingRouteQuotes.cs](../src/SpatialDemand.Mod/ShoppingRouteQuotes.cs), [ShoppingRouteState.cs](../src/SpatialDemand.Mod/ShoppingRouteState.cs), [ShoppingMarket.cs](../src/SpatialDemand.Core/ShoppingMarket.cs) | Shopping choice stays with the game | Three saved component types disappear; the load-time restore registration goes |
-| [LaborChoiceSystem.cs](../src/SpatialDemand.Mod/LaborChoiceSystem.cs), [NegotiatedPayrollHooks.cs](../src/SpatialDemand.Mod/NegotiatedPayrollHooks.cs), [NegotiatedWage.cs](../src/SpatialDemand.Mod/NegotiatedWage.cs), [LaborMarket.cs](../src/SpatialDemand.Core/LaborMarket.cs), [LaborContractRules.cs](../src/SpatialDemand.Core/LaborContractRules.cs) | Wages stay with the game; the hooks crashed in the live test and are already switched off | One saved component type disappears; the Harmony dependency, its license file and unsafe code are no longer needed |
-| [SavedPreferences.cs](../src/SpatialDemand.Mod/SavedPreferences.cs) | Households no longer have mod preferences, and the mod no longer submits home moves | Two saved component types disappear |
+| Intercepting proposed buildings before they are created, removing their child definitions, and tracking a permit until completion | `ConstructionChoiceSystem.cs` | Construction |
+| Setting and restoring the fast-spawn flag around the zone spawner, at its interval and offset | `ConstructionProposalSystem.cs` | Construction bypass |
+| Submitting a rent request, then checking the renter actually arrived and re-enabling the search if not | `BusinessChoiceSystem.cs` | Business type by site |
+| Reading a home's space, rent and free units | `HomeOffers.cs` | Seeker recorder, move-in projection |
+| Reading stocked sellers and a seller's checkout price | `BusinessQuotes.cs`, `ShoppingPriceQuote.cs` | Site records |
+| Listing the business types a building can hold, with capacity and wage bill | `BusinessQuotes.cs` | Business type by site |
+| Households choosing in turn among homes with limited capacity, with rotating priority | `HousingMarket.cs` (core) | Move-in projection |
 
-Removing saved component types matters for existing test saves. Whether the game
-loads a save that contains components from types that no longer exist is untested,
-so old test saves should be treated as disposable.
-
-### Supporting files
-
-| File | Change |
-|---|---|
-| [SpatialDemand.Mod.csproj](../src/SpatialDemand.Mod/SpatialDemand.Mod.csproj) | Remove the Harmony package, the license copy and the unsafe-code switch |
-| [build-windows.ps1](../tools/build-windows.ps1) | Lines 60–76 require and hash the Harmony library; remove them or the build fails |
-| [PublishConfiguration.xml](../src/SpatialDemand.Mod/Properties/PublishConfiguration.xml) | Update the description; the `AccessLevel` line may be the field removed in game patch 1.6.4f1 |
-| `tests/SpatialDemand.Tests` | Remove the shopping, labor and payroll tests; rework housing and business tests; add tests for land value steps, fill price and nearby averaging |
-| `docs/` and `README.md` | Replace the housing, business, construction and shopping pages with the proposal |
-
-## New modules
-
-| Module | What it does | Called by | Reads | Writes |
-|---|---|---|---|---|
-| Site records (mod) | Gathers, per street segment, the sales, costs and vacancy of what stands there | The game, on a slow interval after the company statistics update | Each company's customer count, income, buying cost, wages and rent paid; its recorded buy and sell cost per product; free units per building | Mod memory only |
-| Nearby averaging (core) | Distance-weighted average of site records; units under construction count as supply | Business scoring, fill price, land value steps | Site records | Nothing |
-| Home score adapter (mod) | Scores a real or proposed home for a household using the game's happiness functions | The move-in projection | Building type, street coverage, pollution and noise maps, neighbours' crime, garbage, mail and utilities | Nothing |
-| Fill price (core) | Finds the highest rent at which a proposed building still fills | `ConstructionChoiceSystem`, land value steps | The projection | Nothing |
-| Market land value (mod and core) | Holds one value per street segment and steps it | The game, in step with its own land value update | Vacancy, fill price for one more unit, neighbours for new streets | The game's land value on each segment; one saved value per segment |
-| Zone preference adjustment (mod, part of market land value) | Changes the three land-value weights used to rank lots | Whenever market land value enters or leaves Apply, and at unload | Settings | The game's zone preference record |
-| Demand display (mod, last) | Shows where a profitable fill price exists | The game's interface update | Fill prices | Interface only |
+Not copied: business scoring from in-flight orders, the tenant-bid and payback model,
+the money-weighted housing score, shopping routes and wages.
 
 ## Switches and isolation
 
-Each capability is self-contained and has its own Off / Observe / Apply setting, as
-set out in the proposal. In module terms:
+Each capability is self-contained, as set out in the proposal. In module terms:
 
-| Capability | Modules it owns | What it must restore when switched off |
+| Capability | What it owns | What it must restore when it leaves Apply |
 |---|---|---|
-| Business type by site | `BusinessChoiceSystem`, `BusinessMarket` | Nothing to restore; it stops submitting rent requests and the game's own search takes over. Pending receipts are still checked |
-| Market land value | Market land value system and its saved per-segment value; zone preference adjustment | Hand segments back to the game's update, so its formula takes over again; restore the zone preference weights |
-| Construction by fill price | `ConstructionChoiceSystem`, `ConstructionProposalSystem`, `ConstructionHousingSystem`, fill price | The fast-spawn flag; stop rejecting proposals |
-| Demand display | Demand display system | Nothing; interface only |
+| Business type by site | Its capability system; business margin in the core | Nothing; pending receipts are still checked |
+| Market land value | Its capability system, its saved value per segment, the zone preference adjustment | Segments back to the game's formula; the zone preference weights |
+| Construction by fill price | Its capability system, the bypass pair, its saved permits | The fast-spawn flag; stop rejecting proposals |
+| Demand display | Its interface system | Nothing |
 
-- **Shared services are read-only.** Site records, nearby averaging, the home score
-  adapter, the seeker recorder and the move-in projection never write to the game,
-  so they can run whenever any capability needs them.
-- **No cross-calls between capabilities.** Today `BusinessChoiceSystem` asks
-  `ConstructionChoiceSystem` whether a project is pending, and construction calls
-  into business scoring. Capabilities should reach shared services only, never each
-  other's state.
-- **Cleanup still runs when off.** Checking receipts and restoring game data must
-  happen even with a capability switched off, as the current systems already do.
-- **Each capability faults alone.** An error in one disables that one and leaves the
-  others and the game running, which is the pattern the current systems use.
+- **The switch enforces the rule.** `CapabilitySwitch` decides when to release,
+  maintain and run, and its tests cover each case, including faults.
+- **Shared services are read-only**, so any capability may use them in any mode.
+- **No capability calls another.** Capabilities share services, never each other's
+  state.
+- **Each capability faults alone.** A fault turns that one Off; the others continue.
 
 ### Later capabilities
 
@@ -123,7 +103,7 @@ Each would add modules of its own and touch nothing above.
 
 | Capability | New modules | Writes | Main downstream effect |
 |---|---|---|---|
-| Site-led company entry | A company entry system; reuses the company creation code being removed from `BusinessChoiceSystem` | New company entities | The game's company spawner counts seeking companies per product, so the two must not double up |
+| Site-led company entry | A company entry system; the company creation code from version 0.5 shows how | New company entities | The game's company spawner counts seeking companies per product, so the two must not double up |
 | Outside trade prices with depth | A trade price system and saved volume per product | Prices seen at outside connections | Changes import and export profit for every trading company |
 | Local wages | A wage system and saved pay per workplace | The wage each system reads | Eight game systems read pay; all must see the same figure |
 
@@ -136,7 +116,7 @@ off the company's search.
 
 - **Tenancy processing** (every 16 frames) is the final arbiter. It can refuse a
   request if another renter got there first, so the mod must check afterwards and
-  turn the search back on. The existing receipt pattern does this.
+  turn the search back on. The receipt mechanic copied from earlier code does this.
 - **The game's commercial and industrial property searches** skip a company whose
   search is off, so the two never both place the same company.
 - **Company spawning** creates a new seeking company for a product only when none is
@@ -205,14 +185,14 @@ The mod deletes proposals it rejects before the game turns them into buildings.
 
 ## Order of work
 
-1. Remove shopping, labor, payroll and saved preferences; fix the build script and
-   project file. The mod should load and do nothing.
-2. Add site records and nearby averaging, read-only, with logs.
-3. Rework business scoring and `BusinessChoiceSystem`, observe mode first.
-4. Add the home score adapter and a new seeker recorder.
-5. Add market land value, observe mode first (log beside the game's value).
-6. Rework the construction path: fill price, the gate, then bypass.
-7. Demand display.
+1. **Foundation.** Done.
+2. **Site records and nearby averaging,** with an Off / Observe diagnostic that logs
+   them, so they can be checked in the game before anything depends on them.
+3. **Business type by site,** Observe first, then Apply.
+4. **Home score adapter, seeker recorder and move-in projection.**
+5. **Market land value,** Observe first (logged beside the game's value), then Apply.
+6. **Construction by fill price:** the gate, then the bypass.
+7. **Demand display.**
 
 Each step can be compiled only on the Windows machine with the game installed. The
-core pieces in steps 2, 3, 5 and 6 can be tested on any machine.
+core pieces of every step can be tested on any machine.
