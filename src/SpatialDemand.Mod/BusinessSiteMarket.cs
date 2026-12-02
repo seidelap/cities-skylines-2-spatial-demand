@@ -143,8 +143,14 @@ namespace SpatialDemand.Mod
                 }
             foreach (var held in new List<Entity>(Held.Keys))
             {
-                bool waiting = em.Exists(held) && !(em.HasComponent<PropertyRenter>(held) && em.GetComponentData<PropertyRenter>(held).m_Property != Entity.Null);
-                if (!waiting) Held.Remove(held);
+                bool exists = em.Exists(held) && !em.HasComponent<Deleted>(held);
+                bool waiting = exists && !(em.HasComponent<PropertyRenter>(held) && em.GetComponentData<PropertyRenter>(held).m_Property != Entity.Null);
+                if (!waiting)
+                {
+                    Mod.Log.Info($"business-sites: waiting company={GameReads.Id(held)} ({Held[held].Process.m_Output.m_Resource}) " +
+                                 (exists ? "now has premises" : "is gone; the game removed it"));
+                    Held.Remove(held);
+                }
                 else if (!view.Seekers.Exists(s => s.Company == held)) view.Seekers.Add(Held[held]);
             }
             using (var entities = premises.ToEntityArray(Allocator.Temp))

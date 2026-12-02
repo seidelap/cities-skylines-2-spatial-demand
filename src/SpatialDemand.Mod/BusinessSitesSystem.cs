@@ -135,7 +135,10 @@ namespace SpatialDemand.Mod
             float radius = Mod.Settings?.NearbyRadiusMetres ?? 500;
             var view = market.Build(frame, radius, economy);
             var seekers = view.Seekers.Where(s => s.Commercial == commercial && !pending.ContainsKey(s.Company)).ToList();
-            if (seekers.Count == 0 || view.Free.Count == 0) { Summary(); return; }
+            if (seekers.Count == 0) { Summary(); return; }
+            // With no premises free there is nothing to quote, but waiting companies
+            // still have to be kept out of the game's search below.
+            if (view.Free.Count == 0 && !(apply && HoldWanted)) { Summary(); return; }
             var margins = new double[seekers.Count, view.Free.Count];
             var quotes = new Dictionary<(int, int), BusinessBook.Explained>();
             for (int c = 0; c < seekers.Count; c++)
@@ -184,10 +187,15 @@ namespace SpatialDemand.Mod
                 for (int c = 0; c < seekers.Count; c++)
                 {
                     var seeker = seekers[c];
-                    if (placed.Contains(c) || market.Held.ContainsKey(seeker.Company) || !em.HasComponent<PropertySeeker>(seeker.Company)) continue;
+                    if (placed.Contains(c) || !em.HasComponent<PropertySeeker>(seeker.Company)) continue;
                     // Any site that pays would have been taken above, unless the pass was
-                    // full; either way the game's search must not place it at a loss.
-                    em.SetComponentEnabled<PropertySeeker>(seeker.Company, false);
+                    // full; either way the game's search must not place it at a loss. The
+                    // game's own company update switches a waiting company's search back
+                    // on, after which its search would place the company anywhere or,
+                    // failing twice, delete it. So the search is switched off again at
+                    // every pass, which runs just before the game's.
+                    if (em.IsComponentEnabled<PropertySeeker>(seeker.Company)) em.SetComponentEnabled<PropertySeeker>(seeker.Company, false);
+                    if (market.Held.ContainsKey(seeker.Company)) continue;
                     market.Held[seeker.Company] = seeker;
                     heldEver++;
                     double best = double.NegativeInfinity; int at = -1;
