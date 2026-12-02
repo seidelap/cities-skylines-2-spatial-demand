@@ -550,14 +550,27 @@ namespace SpatialDemand.Mod
 
         // The move-in projection's pick of which free homes get taken, against where
         // households then moved in.
-        // The same offers with no minimum consumption held back, for reading only: what
-        // seekers would pay for the typical home, and for one more home like each of
-        // the occupied buildings, beside the rent paid there. Nothing is changed.
-        private void WithoutMinimum(HousingProjection.View view)
+        // The spare income per person a day at which the game's wellbeing from it is
+        // neither good nor bad.
+        private static double NeutralSpare(HomeValuation valuation)
+        {
+            double lo = 0, hi = 20000;
+            for (int i = 0; i < 40; i++)
+            {
+                double mid = 0.5 * (lo + hi);
+                if (valuation.Wellbeing(mid) < 0) lo = mid; else hi = mid;
+            }
+            return hi;
+        }
+
+        // The offers with another minimum held back for each person, for reading only:
+        // what seekers would pay for the typical home, and for one more home like each
+        // of the occupied buildings, beside the rent paid there. Nothing is changed.
+        private void OffersWithMinimum(HousingProjection.View view, string name, double minimum)
         {
             var em = EntityManager;
             double floor = view.Valuation.FloorPerPerson;
-            view.Valuation.FloorPerPerson = 0;
+            view.Valuation.FloorPerPerson = minimum;
             try
             {
                 var offers = housing.OffersForTypical(view);
@@ -583,7 +596,8 @@ namespace SpatialDemand.Mod
                     }
                 }
                 prices.Sort(); rents.Sort(); ratios.Sort();
-                Mod.Log.Info("prediction-check home offers without the minimum (for reading only): " +
+                var incomes = view.Seekers.Where(s => !s.NeedsSupport).Select(s => s.Income).OrderBy(v => v).ToList();
+                Mod.Log.Info($"prediction-check home offers, {name} ({minimum:F0} a person; for reading only), middle seeker income {(incomes.Count > 0 ? incomes[incomes.Count / 2] : 0):F0}: " +
                              (offers.Count > 0 ? $"{offers.Count} seekers would pay for the typical home, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything for the typical home") +
                              $"; for one more home like each of {looked} occupied buildings: " +
                              (prices.Count > 0 ? $"an offer for {prices.Count}, middle rent offered {prices[prices.Count / 2]:F0} against {rents[rents.Count / 2]:F0} paid there, {above} above the rent paid" +
@@ -640,7 +654,9 @@ namespace SpatialDemand.Mod
                                    (offers.Count > 0 ? $"{offers.Count} seekers would pay, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything")
                                  : "no resident's home to compare with") +
                              $"; no offer leaves less than {view.Valuation.FloorPerPerson:F0} a person");
-                WithoutMinimum(view);
+                // Other minimums that might replace it, read only.
+                OffersWithMinimum(view, "no minimum", 0);
+                OffersWithMinimum(view, "keeping the spare income at which the game's consumption wellbeing is zero", NeutralSpare(view.Valuation));
             }
             if (view.Seekers.Count == 0 || view.Options.Count == 0) return;
             var taken = HomeMarket.Project(view.Seekers, view.Options, view.Score);
