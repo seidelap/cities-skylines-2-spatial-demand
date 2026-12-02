@@ -13,8 +13,8 @@ namespace SpatialDemand.Mod
     // One group per capability, each with its own mode, plus the shared estimates. Off
     // always means the game decides, as without the mod.
     [FileLocation("SpatialDemand")]
-    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, SharedGroup, SiteRecordsGroup)]
-    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, SharedGroup, SiteRecordsGroup)]
+    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, SharedGroup, SiteRecordsGroup)]
+    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, SharedGroup, SiteRecordsGroup)]
     public sealed class Settings : ModSetting
     {
         public const string Section = "Main";
@@ -24,6 +24,9 @@ namespace SpatialDemand.Mod
         public const string DisplayGroup = "Display";
         public const string SharedGroup = "Shared";
         public const string SiteRecordsGroup = "SiteRecords";
+        public const string EntryGroup = "Entry";
+        public const string TradeGroup = "Trade";
+        public const string WagesGroup = "Wages";
 
         public Settings(IMod mod) : base(mod) { SetDefaults(); }
 
@@ -56,6 +59,36 @@ namespace SpatialDemand.Mod
         [SettingsUISection(Section, DisplayGroup)]
         public DisplayMode DemandDisplay { get; set; }
 
+        [SettingsUISection(Section, EntryGroup)]
+        public CapabilityMode CompanyEntry { get; set; }
+        [SettingsUISection(Section, EntryGroup)]
+        [SettingsUISlider(min = 0.05f, max = 2f, step = 0.05f, scalarMultiplier = 1f, unit = Game.UI.Unit.kFloatTwoFractions)]
+        public float EntryVacantDays { get; set; }
+        [SettingsUISection(Section, EntryGroup)]
+        [SettingsUISlider(min = 1, max = 16, step = 1)]
+        public int EntriesPerDay { get; set; }
+
+        [SettingsUISection(Section, TradeGroup)]
+        public CapabilityMode TradePrices { get; set; }
+        [SettingsUISection(Section, TradeGroup)]
+        [SettingsUISlider(min = 5, max = 60, step = 5)]
+        public int TradeDepthPercent { get; set; }
+        [SettingsUISection(Section, TradeGroup)]
+        [SettingsUISlider(min = 1000, max = 200000, step = 1000)]
+        public int TradeHalfVolume { get; set; }
+
+        [SettingsUISection(Section, WagesGroup)]
+        public CapabilityMode LocalWages { get; set; }
+        [SettingsUISection(Section, WagesGroup)]
+        [SettingsUISlider(min = 1, max = 10, step = 1)]
+        public int WageStepPercent { get; set; }
+        [SettingsUISection(Section, WagesGroup)]
+        [SettingsUISlider(min = 10, max = 100, step = 5)]
+        public int WageMaxPercent { get; set; }
+        [SettingsUISection(Section, WagesGroup)]
+        [SettingsUISlider(min = 1, max = 16, step = 1)]
+        public int WageChecksPerDay { get; set; }
+
         [SettingsUISection(Section, SharedGroup)]
         [SettingsUISlider(min = 100, max = 2000, step = 50)]
         public int NearbyRadiusMetres { get; set; }
@@ -85,6 +118,16 @@ namespace SpatialDemand.Mod
             SeekerWindowDays = 1f;
             FloorLandValue = 0f;
             SiteRecords = DiagnosticMode.Off;
+            CompanyEntry = CapabilityMode.Off;
+            EntryVacantDays = 0.25f;
+            EntriesPerDay = 4;
+            TradePrices = CapabilityMode.Off;
+            TradeDepthPercent = 30;
+            TradeHalfVolume = 20000;
+            LocalWages = CapabilityMode.Off;
+            WageStepPercent = 2;
+            WageMaxPercent = 50;
+            WageChecksPerDay = 1;
         }
     }
 
@@ -108,6 +151,9 @@ namespace SpatialDemand.Mod
                 [s.GetOptionGroupLocaleID(Settings.ConstructionGroup)] = "Construction by fill price",
                 [s.GetOptionGroupLocaleID(Settings.DisplayGroup)] = "Demand display",
                 [s.GetOptionGroupLocaleID(Settings.SharedGroup)] = "Shared estimates",
+                [s.GetOptionGroupLocaleID(Settings.EntryGroup)] = "Site-led company entry",
+                [s.GetOptionGroupLocaleID(Settings.TradeGroup)] = "Outside trade prices",
+                [s.GetOptionGroupLocaleID(Settings.WagesGroup)] = "Local wages",
                 [s.GetOptionGroupLocaleID(Settings.SiteRecordsGroup)] = "Site records (diagnostic)",
 
                 [s.GetEnumValueLocaleID(CapabilityMode.Off)] = "Off (game decides)",
@@ -141,6 +187,29 @@ namespace SpatialDemand.Mod
 
                 [Label(nameof(Settings.DemandDisplay))] = "Demand display",
                 [Desc(nameof(Settings.DemandDisplay))] = "On: the zoning demand bars show the share of recently proposed buildings of each type that would fill at a profitable rent. Only the bars change; the game's own demand figures are untouched.",
+
+                [Label(nameof(Settings.CompanyEntry))] = "Site-led company entry",
+                [Desc(nameof(Settings.CompanyEntry))] = "A premise that has stood empty calls for the business type that would do best there, among the types the city already has, even when the game has no citywide demand for it. Apply creates that company and rents it the premise.",
+                [Label(nameof(Settings.EntryVacantDays))] = "Empty for (game days)",
+                [Desc(nameof(Settings.EntryVacantDays))] = "How long a premise must stand empty before it calls for a business, so the game's own entry gets the first chance.",
+                [Label(nameof(Settings.EntriesPerDay))] = "Most companies per game day",
+                [Desc(nameof(Settings.EntriesPerDay))] = "The most companies created this way in one game day.",
+
+                [Label(nameof(Settings.TradePrices))] = "Outside trade prices with depth",
+                [Desc(nameof(Settings.TradePrices))] = "A product the city exports heavily drifts cheaper, and one it imports heavily drifts dearer, instead of one price at any quantity. Every price in the game follows. Off restores the original prices.",
+                [Label(nameof(Settings.TradeDepthPercent))] = "Depth (percent)",
+                [Desc(nameof(Settings.TradeDepthPercent))] = "The furthest a price can move from its original, for very large trade.",
+                [Label(nameof(Settings.TradeHalfVolume))] = "Half-depth trade volume",
+                [Desc(nameof(Settings.TradeHalfVolume))] = "The net trade in a product, in the game's running units, at which its price has moved half the depth.",
+
+                [Label(nameof(Settings.LocalWages))] = "Local wages",
+                [Desc(nameof(Settings.LocalWages))] = "Each workplace pays a premium on the citywide wage that rises while it has jobs it cannot fill from people living nearby, and falls while many nearby are out of work. Paid as money from company to workers. The game's own income figures and job search still use the citywide wage.",
+                [Label(nameof(Settings.WageStepPercent))] = "Step (percent)",
+                [Desc(nameof(Settings.WageStepPercent))] = "How far a workplace's premium moves at one check.",
+                [Label(nameof(Settings.WageMaxPercent))] = "Highest premium (percent)",
+                [Desc(nameof(Settings.WageMaxPercent))] = "The upper bound for the premium; the lower bound is minus 40 percent of this.",
+                [Label(nameof(Settings.WageChecksPerDay))] = "Checks per game day",
+                [Desc(nameof(Settings.WageChecksPerDay))] = "How often premiums step and are paid. One is the intended pace; more is for testing.",
 
                 [Label(nameof(Settings.NearbyRadiusMetres))] = "Nearby radius (metres)",
                 [Desc(nameof(Settings.NearbyRadiusMetres))] = "How far \"nearby\" reaches for sales, costs and households. Nearer sites count for more.",

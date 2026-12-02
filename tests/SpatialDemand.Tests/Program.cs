@@ -12,6 +12,7 @@ internal static class Program
         CapabilityTests.Run(Test);
         NearbyTests.Run(Test);
         ModelTests.Run(Test);
+        FollowUpTests.Run(Test);
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
