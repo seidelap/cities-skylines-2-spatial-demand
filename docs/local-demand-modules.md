@@ -10,10 +10,14 @@ from the source snapshot in [references](references.md), not the current game.
 
 ## Progress
 
-- **Step 1, the foundation (version 0.6), is done and untested in the game.** Build
+- **Step 1, the foundation (version 0.6), is done.** Build
   tooling, the project skeleton, the capability switch in the core with 14 portable
   tests, the capability base system in the mod, and an entry point that registers
-  nothing yet. See [in-game checks](in-game-checks.md).
+  nothing yet. Checked in the game on 1.6.4f1.
+- **Step 2, site records and nearby averaging (version 0.6.1), is done and checked in
+  Observe.** Nearby averaging in the core with 10 tests, the site records service, and
+  the site records diagnostic. The game's company figures need interpreting before
+  step 3 relies on them. See [in-game checks](in-game-checks.md).
 
 ## How the mod is called
 
@@ -187,7 +191,7 @@ The mod deletes proposals it rejects before the game turns them into buildings.
 
 1. **Foundation.** Done.
 2. **Site records and nearby averaging,** with an Off / Observe diagnostic that logs
-   them, so they can be checked in the game before anything depends on them.
+   them, so they can be checked in the game before anything depends on them. Done.
 3. **Business type by site,** Observe first, then Apply.
 4. **Home score adapter, seeker recorder and move-in projection.**
 5. **Market land value,** Observe first (logged beside the game's value), then Apply.
