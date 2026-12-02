@@ -145,7 +145,7 @@ namespace SpatialDemand.Mod
                     current = HomeScoreAdapter.Score(q, s.Size, s.Children, s.Happiness);
                 }
                 view.Households.Add(s);
-                view.Seekers.Add(new HomeSeeker { Income = s.Income, NeedsSupport = s.NeedsSupport, CurrentScore = current });
+                view.Seekers.Add(new HomeSeeker { Income = s.Income, Spending = s.Spending, NeedsSupport = s.NeedsSupport, CurrentScore = current });
                 view.MaxRent = Math.Max(view.MaxRent, s.Income);
             }
             return view;

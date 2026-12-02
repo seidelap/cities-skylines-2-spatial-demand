@@ -58,6 +58,8 @@ namespace SpatialDemand.Mod
             public double? MeasuredUnits;
             // Money it took per unit sold, as measured.
             public double? TakingsPerUnit;
+            // The mod's own local wage premium there, as a share of wages, while it is paid.
+            public double WagePremium;
         }
 
         // Where a quote is for: a position, its rent, and the building and street there.
@@ -93,6 +95,7 @@ namespace SpatialDemand.Mod
         private LabourMarket labour = null!;
         private CitySystem citySystem = null!;
         private SalesMeterSystem sales = null!;
+        private LocalWageSystem localWages = null!;
         private TaxSystem taxSystem = null!;
         private EconomyParameterData economy;
         private bool staffingReady, ledgerReady;
@@ -131,6 +134,7 @@ namespace SpatialDemand.Mod
             labour = World.GetOrCreateSystemManaged<LabourMarket>();
             citySystem = World.GetOrCreateSystemManaged<CitySystem>();
             sales = World.GetOrCreateSystemManaged<SalesMeterSystem>();
+            localWages = World.GetOrCreateSystemManaged<LocalWageSystem>();
             taxSystem = World.GetOrCreateSystemManaged<TaxSystem>();
             companies = GetEntityQuery(new EntityQueryDesc
             {
@@ -165,6 +169,9 @@ namespace SpatialDemand.Mod
         // Whether quotes follow the game's accounts. The prediction check needs the
         // same figures, so it turns the reading on without changing any quote.
         public static CapabilityMode LedgerMode => Mod.Settings?.LedgerQuotes ?? CapabilityMode.Off;
+        // With quotes that follow the game's accounts the money is real, so decisions go
+        // by what a business would have left, not by how its kind is doing.
+        public static bool ByProfit => LedgerMode == CapabilityMode.Apply;
         private static bool LedgerWanted => LedgerMode != CapabilityMode.Off || Mod.Settings?.PredictionCheck == DiagnosticMode.Observe;
         public LabourMarket Labour => labour;
         public EconomyParameterData Economy => economy;
@@ -373,6 +380,9 @@ namespace SpatialDemand.Mod
             public LedgerBasis? Basis;
             public double Advantage => Quote.Margin - TypicalMargin;
             public double GrossAdvantage => Quote.Gross - TypicalMargin;
+            // What a decision goes by: money left after rent where the quote follows the
+            // game's accounts, otherwise the advantage over the kind's usual margin.
+            public double Decision => Basis.HasValue ? Quote.Margin : Advantage;
         }
 
         // A business type's quote at a place. Households near it and shop space under
@@ -602,6 +612,20 @@ namespace SpatialDemand.Mod
             return result;
         }
 
+        private double PremiumAt(float x, float z, float radius)
+        {
+            double sum = 0, weight = 0;
+            foreach (var r in records)
+            {
+                if (r.WagePremium == 0) continue;
+                double dx = r.X - x, dz = r.Z - z;
+                double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                if (w <= 0) continue;
+                sum += w * r.WagePremium; weight += w;
+            }
+            return weight > 0 ? sum / weight : 0;
+        }
+
         // City fees for power, water, sewage and garbage that one renter of a building
         // pays in a day. From the building's meters when it is running, otherwise from
         // what its type is rated to use.
@@ -712,6 +736,12 @@ namespace SpatialDemand.Mod
                                     em.HasComponent<CommuterHousehold>(em.GetComponentData<HouseholdMember>(employee.m_Worker).m_Household);
                     wages += commuter ? Math.Round(wage * economy.m_CommuterWageMultiplier) : wage;
                 }
+            // The mod's own wage premium is money the company really pays.
+            if ((Mod.Settings?.LocalWages ?? CapabilityMode.Off) == CapabilityMode.Apply && localWages.Premiums.TryGetValue(company, out double premium))
+            {
+                record.WagePremium = premium;
+                wages += formula * premium;
+            }
             basis.Wages = wages; basis.FormulaWages = formula;
             record.FormulaWages = formula;
             basis.Rent = em.GetComponentData<PropertyRenter>(company).m_Rent;
@@ -792,8 +822,9 @@ namespace SpatialDemand.Mod
             else basis.Units = basis.Capacity;
             (basis.InputPerUnit, basis.InputAddOnPerUnit) = InputsPerUnit(process,
                 NearbyPaid(process.m_Input1.m_Resource, place.X, place.Z, radius), NearbyPaid(process.m_Input2.m_Resource, place.X, place.Z, radius));
-            basis.Wages = staff != null ? staff.WageBillPaid : profile.PaidWages;
             basis.FormulaWages = staff != null ? staff.WageBill : profile.Wages;
+            // With the wage premium that workplaces around the site are paying.
+            basis.Wages = staff != null ? staff.WageBillPaid + staff.WageBill * PremiumAt(place.X, place.Z, radius) : profile.PaidWages;
             basis.Rent = place.Rent;
             int renters = RentersWith(place);
             basis.Upkeep = Ledger.Upkeep(UpkeepOf(place.BuildingPrefab), renters);

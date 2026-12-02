@@ -52,6 +52,9 @@ namespace SpatialDemand.Mod
         }
 
         private EntityQuery seekers, premises, templates;
+        // Companies that business sites keeps waiting for a site where they would have
+        // money left. Their own search is off, so the game's query no longer shows them.
+        internal readonly Dictionary<Entity, Seeker> Held = new Dictionary<Entity, Seeker>();
         private BusinessBook book = null!;
         private SiteRecordsSystem siteRecords = null!;
 
@@ -138,6 +141,12 @@ namespace SpatialDemand.Mod
                         Commercial = em.HasComponent<ServiceAvailable>(company),
                     });
                 }
+            foreach (var held in new List<Entity>(Held.Keys))
+            {
+                bool waiting = em.Exists(held) && !(em.HasComponent<PropertyRenter>(held) && em.GetComponentData<PropertyRenter>(held).m_Property != Entity.Null);
+                if (!waiting) Held.Remove(held);
+                else if (!view.Seekers.Exists(s => s.Company == held)) view.Seekers.Add(Held[held]);
+            }
             using (var entities = premises.ToEntityArray(Allocator.Temp))
                 foreach (var b in entities)
                 {
@@ -180,9 +189,9 @@ namespace SpatialDemand.Mod
         public bool TryQuote(View view, Seeker seeker, BusinessBook.Place place, out BusinessBook.Explained quote, bool? staffing = null, bool? ledger = null) =>
             book.TryQuote(seeker.Prefab, seeker.Process, seeker.Commercial, place, view.Radius, view.Sites, out quote, staffing, ledger);
 
-        // The best advantage over its kind's usual margin that a seeker could get at
-        // premises free now or being built, other than the one excluded. Negative
-        // infinity if none fits.
+        // The best a seeker could do at premises free now or being built, other than the
+        // one excluded, in whatever its decisions go by: money left after rent, or the
+        // advantage over its kind's usual margin. Negative infinity if none fits.
         public double BestOtherMargin(View view, Seeker seeker, Entity exclude)
         {
             if (exclude == Entity.Null && view.BestOther.TryGetValue(seeker, out var known)) return known;
@@ -191,7 +200,7 @@ namespace SpatialDemand.Mod
                 foreach (var site in list)
                 {
                     if (site.Building == exclude || !Allows(site.Property, seeker)) continue;
-                    if (TryQuote(view, seeker, site.Place, out var q)) best = Math.Max(best, q.Advantage);
+                    if (TryQuote(view, seeker, site.Place, out var q)) best = Math.Max(best, q.Decision);
                 }
             if (exclude == Entity.Null) view.BestOther[seeker] = best;
             return best;
@@ -203,13 +212,13 @@ namespace SpatialDemand.Mod
         {
             place.Rent = 0;
             var bids = new List<(double, double)>();
-            // A bid is the rent that leaves the business as well off as at its best other
-            // site, or as its kind is now. Where the quote follows the game's accounts the
-            // bid also stops at what the business would have left before rent: without
-            // that, a kind that is losing money keeps "bidding" as its losses grow, and
-            // market land value ratchets rents up until companies fail.
+            // Where the quote follows the game's accounts, a bid is what the business
+            // would have left before rent, less what it could keep at its best other
+            // site. Otherwise it is the rent that leaves it as well off as its kind is
+            // now; that measure rises as rents rise, which let market land value ratchet
+            // rents up until companies failed, so it is only used where money is not known.
             static (double, double) Bid(BusinessBook.Explained q, double other) =>
-                q.Basis.HasValue ? (Math.Min(q.GrossAdvantage - Math.Max(0, other), q.Quote.Gross), 0) : (q.GrossAdvantage, other);
+                q.Basis.HasValue ? (q.Quote.Gross, other) : (q.GrossAdvantage, other);
             foreach (var seeker in view.Seekers)
             {
                 if (!Allows(property, seeker) || !TryQuote(view, seeker, place, out var q)) continue;

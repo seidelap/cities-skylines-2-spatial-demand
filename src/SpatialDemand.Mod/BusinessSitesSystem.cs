@@ -16,6 +16,12 @@ namespace SpatialDemand.Mod
     // inputs, wages and the site's rent. A site ends up with whichever seeking type earns
     // most there. Companies with no positive margin anywhere are left to the game.
     //
+    // Where quotes follow the game's accounts, the margin is the money the company would
+    // really have left. A company with no site that leaves it any is then kept waiting,
+    // its own search off, while market land value is applied: premises that stay empty
+    // step their street's land value down, rents follow, and the company is placed once
+    // a site pays. The game creates no second company of a product while one waits.
+    //
     // It runs just before the game's own property search for each sector. Observe logs
     // the choice and later what the game chose. Apply submits the same rent request the
     // game's search submits and turns that company's search off; Maintain checks the
@@ -29,7 +35,7 @@ namespace SpatialDemand.Mod
         private PropertyProcessingSystem processing = null!;
         private SimulationSystem simulation = null!;
         private readonly Dictionary<Entity, Pending> pending = new Dictionary<Entity, Pending>();
-        private long proposed, submitted, settled, recovered, agreed, differed, unplacedByGame;
+        private long proposed, submitted, settled, recovered, agreed, differed, unplacedByGame, heldEver;
         private uint lastSummary, lastNoneCommercial, lastNoneIndustrial;
         private bool industrialStopped;
 
@@ -49,11 +55,27 @@ namespace SpatialDemand.Mod
 
         // Nothing to undo: the game's own search takes over. Pending receipts are still
         // checked by Maintain.
-        public override void Release() { }
-        protected override void ForgetCity() { pending.Clear(); }
+        public override void Release() { ReleaseHeld("the capability left Apply"); }
+        protected override void ForgetCity() { pending.Clear(); market.Held.Clear(); }
+
+        // Waiting only makes sense while rents can fall to meet the company.
+        private static bool HoldWanted =>
+            BusinessBook.ByProfit && (Mod.Settings?.MarketLandValue ?? CapabilityMode.Off) == CapabilityMode.Apply;
+
+        private void ReleaseHeld(string why)
+        {
+            if (market.Held.Count == 0) return;
+            var em = EntityManager;
+            foreach (var company in market.Held.Keys)
+                if (em.Exists(company) && em.HasComponent<PropertySeeker>(company)) em.SetComponentEnabled<PropertySeeker>(company, true);
+            Mod.Log.Info($"business-sites handed {market.Held.Count} waiting companies back to the game's search: {why}");
+            market.Held.Clear();
+        }
 
         public override void Maintain()
         {
+            if (market.Held.Count > 0 && !(Mode == CapabilityMode.Apply && HoldWanted))
+                ReleaseHeld("waiting needs business sites, quotes by the game's accounts and market land value all applied");
             if (pending.Count == 0) return;
             var em = EntityManager;
             uint frame = simulation.frameIndex;
@@ -105,7 +127,7 @@ namespace SpatialDemand.Mod
 
         private void Pass(bool apply, bool commercial)
         {
-            if (!market.HasSeekers) { Summary(); return; }
+            if (!market.HasSeekers && market.Held.Count == 0) { Summary(); return; }
             EntityManager.CompleteAllTrackedJobs();
             var em = EntityManager;
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
@@ -123,7 +145,7 @@ namespace SpatialDemand.Mod
                     var site = view.Free[s];
                     if (!BusinessSiteMarket.Allows(site.Property, seekers[c])) continue;
                     if (!market.TryQuote(view, seekers[c], site.Place, out var q)) continue;
-                    margins[c, s] = q.Advantage;
+                    margins[c, s] = q.Decision;
                     quotes[(c, s)] = q;
                 }
             int cap = Math.Max(1, Mod.Settings?.BusinessPlacementsPerPass ?? 4);
@@ -136,7 +158,8 @@ namespace SpatialDemand.Mod
                 proposed++;
                 Mod.Log.Info($"business-sites {(apply ? "place" : "would place")} {(commercial ? "shop" : "company")} " +
                              $"{seeker.Process.m_Output.m_Resource} company={GameReads.Id(seeker.Company)} at site={GameReads.Id(site.Building)} " +
-                             $"advantage={q.Advantage:F0} over its kind's usual margin {q.TypicalMargin:F0} (here: revenue {q.Quote.Revenue:F0}" +
+                             (q.Basis.HasValue ? $"left after rent={q.Quote.Margin:F0} (its kind's usual {q.TypicalMargin:F0}; here: revenue {q.Quote.Revenue:F0}"
+                                               : $"advantage={q.Advantage:F0} over its kind's usual margin {q.TypicalMargin:F0} (here: revenue {q.Quote.Revenue:F0}") +
                              (double.IsNaN(q.ExpectedCustomers) ? "" : $" from {q.ExpectedCustomers:F1} expected customers") +
                              $", inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0}; profile {q.ProfileSource}" +
                              (q.Staff != null ? $"; projected staff {q.Staff.Filled.Total:F1} of {q.Staff.Jobs} jobs, {q.Staff.Filled.CommuterTotal:F1} from outside" : "") +
@@ -149,20 +172,41 @@ namespace SpatialDemand.Mod
                     deps.Complete();
                     queue.Enqueue(new RentAction { m_Property = site.Building, m_Renter = seeker.Company });
                     em.SetComponentEnabled<PropertySeeker>(seeker.Company, false);
+                    market.Held.Remove(seeker.Company);
                     submitted++;
                     check.NotePlacement(seeker.Company, site.Building, q, seeker.Process.m_Output.m_Resource, commercial, "business-sites");
                 }
                 pending[seeker.Company] = new Pending { Site = site.Building, Frame = frame, Applied = apply, Margin = p.Margin };
             }
+            if (apply && HoldWanted)
+            {
+                var placed = new HashSet<int>(placements.Select(p => p.Company));
+                for (int c = 0; c < seekers.Count; c++)
+                {
+                    var seeker = seekers[c];
+                    if (placed.Contains(c) || market.Held.ContainsKey(seeker.Company) || !em.HasComponent<PropertySeeker>(seeker.Company)) continue;
+                    // Any site that pays would have been taken above, unless the pass was
+                    // full; either way the game's search must not place it at a loss.
+                    em.SetComponentEnabled<PropertySeeker>(seeker.Company, false);
+                    market.Held[seeker.Company] = seeker;
+                    heldEver++;
+                    double best = double.NegativeInfinity; int at = -1;
+                    for (int s = 0; s < view.Free.Count; s++) if (margins[c, s] > best) { best = margins[c, s]; at = s; }
+                    Mod.Log.Info($"business-sites holds {(commercial ? "shop" : "company")} {seeker.Process.m_Output.m_Resource} company={GameReads.Id(seeker.Company)}: " +
+                                 (at < 0 ? $"none of the {view.Free.Count} free premises suits it"
+                                         : $"at the best of {view.Free.Count} free premises, site={GameReads.Id(view.Free[at].Building)}, it would have {best:F0} left after rent {quotes[(c, at)].Quote.Rent:F0}") +
+                                 "; it waits for a site that pays");
+                }
+            }
             int none = seekers.Count - placements.Count;
-            if (none > 0 && placements.Count < cap && unchecked(frame - (commercial ? lastNoneCommercial : lastNoneIndustrial)) >= 4096)
+            if (none > 0 && !(apply && HoldWanted) && placements.Count < cap && unchecked(frame - (commercial ? lastNoneCommercial : lastNoneIndustrial)) >= 4096)
             {
                 if (commercial) lastNoneCommercial = frame; else lastNoneIndustrial = frame;
                 double best = double.NegativeInfinity; string detail = "no compatible premises";
                 foreach (var kv in quotes)
-                    if (kv.Value.Advantage > best)
+                    if (kv.Value.Decision > best)
                     {
-                        best = kv.Value.Advantage; var q = kv.Value;
+                        best = kv.Value.Decision; var q = kv.Value;
                         detail = $"best: {seekers[kv.Key.Item1].Process.m_Output.m_Resource} advantage {q.Advantage:F0} (margin {q.Quote.Margin:F0} vs usual {q.TypicalMargin:F0}; revenue {q.Quote.Revenue:F0}, inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0})";
                     }
                 Mod.Log.Info($"business-sites {none} {(commercial ? "shop" : "company")} seeker(s) with no site better than their kind's usual among {view.Free.Count} free premises; left to the game; {detail}");
@@ -175,7 +219,7 @@ namespace SpatialDemand.Mod
             uint frame = simulation.frameIndex;
             if (unchecked(frame - lastSummary) < 16384) return;
             lastSummary = frame;
-            Mod.Log.Info($"business-sites status mode={Mode}: proposed {proposed}, submitted {submitted}, settled {settled}, refused {recovered}; " +
+            Mod.Log.Info($"business-sites status mode={Mode}: proposed {proposed}, submitted {submitted}, settled {settled}, refused {recovered}, waiting for a site that pays {market.Held.Count} ({heldEver} held in all); " +
                          $"observe comparison: game agreed {agreed}, game chose differently {differed}, game had not placed {unplacedByGame}; pending {pending.Count}");
         }
     }

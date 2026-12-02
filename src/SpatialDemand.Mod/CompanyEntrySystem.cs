@@ -125,7 +125,7 @@ namespace SpatialDemand.Mod
                 }
                 // Where the quote follows the game's accounts, a company is only brought in
                 // if it would have money left after rent, not merely do better than its kind.
-                int best = CompanyEntry.Best(candidates.Select(c => (c.quote.Advantage,
+                int best = CompanyEntry.Best(candidates.Select(c => (c.quote.Decision,
                     (c.quote.ProfileSource == "same type" || c.quote.ProfileSource == "same product") && (!c.quote.Basis.HasValue || c.quote.Quote.Margin > 0))).ToList());
                 if (best < 0)
                 {
@@ -138,7 +138,8 @@ namespace SpatialDemand.Mod
                 int citywide = CitywideDemand(output, chosen.Commercial);
                 bool capped = recentEntries.Count >= perDay;
                 Mod.Log.Info($"company-entry site={GameReads.Id(site.Building)} calls for {(chosen.Commercial ? "shop" : "company")} {output} " +
-                             $"(advantage {quote.Advantage:F0} over its kind's usual {quote.TypicalMargin:F0}; revenue {quote.Quote.Revenue:F0}, inputs {quote.Quote.InputCost:F0}, wages {quote.Quote.Wages:F0}, rent {quote.Quote.Rent:F0}" +
+                             (quote.Basis.HasValue ? $"(left after rent {quote.Quote.Margin:F0}; its kind's usual {quote.TypicalMargin:F0}; revenue"
+                                                   : $"(advantage {quote.Advantage:F0} over its kind's usual {quote.TypicalMargin:F0}; revenue") + $" {quote.Quote.Revenue:F0}, inputs {quote.Quote.InputCost:F0}, wages {quote.Quote.Wages:F0}, rent {quote.Quote.Rent:F0}" +
                              (quote.Staff != null ? $"; projected staff {quote.Staff.Filled.Total:F1} of {quote.Staff.Jobs} jobs, {quote.Staff.Filled.CommuterTotal:F1} from outside" : "") +
                              (quote.Basis.HasValue ? $"; by the game's accounts: {quote.Basis.Value.Units:F0} units a day of {quote.Basis.Value.Capacity:F0} it could do" +
                                  (quote.Basis.Value.Shop ? $" at price factor {quote.Basis.Value.PriceFactor:F2}" : "") +

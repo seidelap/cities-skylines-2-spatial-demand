@@ -348,9 +348,14 @@ namespace SpatialDemand.Mod
                 costs.Add(predictedCosts, measuredCosts);
                 net.Add(q.Margin, made - measuredCosts);
                 if (p.Quote.Staff != null) staff.Add(p.Quote.Staff.Filled.Total, r.Workers);
+                int fromOutside = 0;
+                if (em.HasBuffer<Employee>(p.Company))
+                    foreach (var employee in em.GetBuffer<Employee>(p.Company, true))
+                        if (em.HasComponent<HouseholdMember>(employee.m_Worker) &&
+                            em.HasComponent<CommuterHousehold>(em.GetComponentData<HouseholdMember>(employee.m_Worker).m_Household)) fromOutside++;
                 if (lines++ < 12)
                     Mod.Log.Info($"  placed by {p.By}: {(p.Commercial ? "shop" : "company")} {p.Output} company={GameReads.Id(p.Company)}, {age / (double)GameReads.FramesPerDay:F2} days in: " +
-                                 (p.Quote.Staff != null ? $"staff predicted {p.Quote.Staff.Filled.Total:F1} of {p.Quote.Staff.Jobs} jobs, now {r.Workers} of {r.MaxWorkers}; " : $"staff now {r.Workers} of {r.MaxWorkers}; ") +
+                                 (p.Quote.Staff != null ? $"staff predicted {p.Quote.Staff.Filled.Total:F1} of {p.Quote.Staff.Jobs} jobs ({p.Quote.Staff.Filled.CommuterTotal:F1} commuters), now {r.Workers} of {r.MaxWorkers} ({fromOutside} commuters); " : $"staff now {r.Workers} of {r.MaxWorkers}; ") +
                                  $"revenue predicted {q.Revenue:F0}, measured {made:F0}; costs predicted {predictedCosts:F0} " +
                                  $"(inputs {q.InputCost:F0}, wages {q.Wages:F0}, rent {q.Rent:F0}, upkeep {q.Upkeep:F0}, fees {q.Fees:F0}, tax {q.Tax:F0}), measured {measuredCosts:F0}; " +
                                  $"left predicted {q.Margin:F0}, measured {made - measuredCosts:F0}; by its state now the rules give {(r.HasLedger ? r.Ledger.Margin.ToString("F0") : "n/a")}" +

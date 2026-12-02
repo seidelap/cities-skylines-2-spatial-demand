@@ -13,6 +13,24 @@ internal static class ModelTests
 
     public static void Run(Action<string, Action> test)
     {
+        test("a household's bid leaves room for its shopping, and a supported one does not bid", () =>
+        {
+            Assert.Equal(700.0, new HomeSeeker { Income = 1000, Spending = 300 }.Bid);
+            Assert.Equal(0.0, new HomeSeeker { Income = 100, Spending = 300 }.Bid);
+            Assert.Equal(0.0, new HomeSeeker { Income = 1000, NeedsSupport = true }.Bid);
+            var seekers = new[] { new HomeSeeker { Income = 1000, Spending = 300 }, new HomeSeeker { Income = 5000, NeedsSupport = true } };
+            var price = HomeMarket.SingleUnitFillPrice(seekers, new[] { 0.0, 0.0 }, h => 5, 9000);
+            Assert.True(price.HasValue && Math.Abs(price.Value - 699.99) < 1e-6, $"got {price}");
+        });
+
+        test("a proposal's fill price stops at what its takers would offer", () =>
+        {
+            var seekers = new[] { new HomeSeeker { Income = 1000, Spending = 400 }, new HomeSeeker { Income = 800, Spending = 100 } };
+            var options = new[] { new HomeOption { Units = 2, Rent = 0 } };
+            var price = HomeMarket.FillPrice(seekers, options, 0, (h, o) => 1, 5000);
+            Assert.True(price.HasValue && Math.Abs(price.Value - 599.99) < 1e-6, $"got {price}");
+        });
+
         // Business sites
         test("expected customers share demand with nearby sellers and the newcomer", () =>
             Near(30, Commerce.ExpectedCustomers(90, 2, 0, 0, 0)));

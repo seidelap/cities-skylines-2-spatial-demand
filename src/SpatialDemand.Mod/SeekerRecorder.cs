@@ -26,6 +26,8 @@ namespace SpatialDemand.Mod
             public Entity Household;
             public uint Frame;
             public int Income, Size, Children, Happiness;
+            // Money the household spent in shops over the last full day.
+            public int Spending;
             public bool NeedsSupport;
             public Entity CurrentHome;
         }
@@ -104,6 +106,7 @@ namespace SpatialDemand.Mod
                     {
                         Household = household, Frame = frame,
                         Income = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates),
+                        Spending = (int)System.Math.Min(int.MaxValue, em.GetComponentData<Household>(household).m_ShoppedValueLastDay),
                         NeedsSupport = CitizenUtils.IsHouseholdNeedSupport(members, ref citizens, ref students),
                         Size = members.Length, Children = children, Happiness = happy / members.Length,
                         CurrentHome = home,

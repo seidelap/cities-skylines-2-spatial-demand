@@ -19,11 +19,23 @@ namespace SpatialDemand.Mod
 {
     // Shared read-only service: how a business that does not exist yet would be staffed,
     // by the game's own rules. Jobs, the mix of education levels, output and pay come
-    // from the game's formulas for a business type in a building type. Who would fill
-    // the jobs comes from the residents out of work by education, the free jobs at
-    // existing workplaces, how reachable workers are from the street (the game's own
-    // per-street figure), and the commuters the game would still let in. The game's
-    // route search for each job seeker is not repeated. It never writes to the game.
+    // from the game's formulas for a business type in a building type.
+    //
+    // Who would fill the jobs. A job seeker in the game ranks workplaces by route cost
+    // plus a large penalty for how full a workplace already is, so the emptiest fill
+    // first and workplaces end up about equally full at each job level. A new workplace
+    // is therefore expected to hold the city's share of filled jobs at each level, once
+    // its own jobs and these sources of workers are counted in:
+    //   - people working at that level now, and residents out of work;
+    //   - newcomers, as many as the free homes in the city can take, with the
+    //     education of the residents who work or look for work now;
+    //   - people working below their education, who the game lets look for a better
+    //     job only while more than 100 such jobs are free; nobody changes to a job of
+    //     the same level because it is nearer;
+    //   - commuters, for the top three levels, up to the room the game's limit leaves.
+    // The share is tilted by how reachable workers are from the street (the game's own
+    // per-street figure). The game's route search for each seeker is not repeated. It
+    // never writes to the game.
     public partial class LabourMarket : GameSystemBase
     {
         public sealed class Projection
@@ -34,9 +46,15 @@ namespace SpatialDemand.Mod
             // Wages by job level, and as paid with commuters at their own rate.
             public double WageBill, WageBillPaid;
             public double ReachLow = 1, ReachHigh = 1;
+            // Workers the projection counted on from each new source, across the city.
+            public double OutOfWork, Newcomers, MovingUp;
         }
 
-        private EntityQuery jobless, freePlaces, providers, commuters, workers;
+        private EntityQuery jobless, freePlaces, providers, commuters, workers, homesOnMarket, housed;
+        private uint lastCensus = uint.MaxValue;
+        // The game's own threshold: a worker looks for a better job only with more than
+        // this many free jobs between the level held and the worker's education.
+        private const int BetterJobsNeeded = 100;
         private ResourceSystem resourceSystem = null!;
         private readonly Dictionary<(Entity, Entity, Entity, int), Projection?> cache = new Dictionary<(Entity, Entity, Entity, int), Projection?>();
 
@@ -44,6 +62,13 @@ namespace SpatialDemand.Mod
         public readonly double[] FreeJobs = new double[Staffing.Levels];
         // People in work now, by the level of the job they hold.
         public readonly double[] Employed = new double[Staffing.Levels];
+        // Expected newcomers looking for work, by education.
+        public readonly double[] Newcomers = new double[Staffing.Levels];
+        // People working below their education: by their education, and by the level
+        // of the job they hold now.
+        public readonly double[] MovingUp = new double[Staffing.Levels];
+        public readonly double[] MovingUpFrom = new double[Staffing.Levels];
+        public int FreeHomes { get; private set; }
         public double CommuterRoom { get; private set; }
         public double AverageReachLow { get; private set; }
         public double AverageReachHigh { get; private set; }
@@ -70,6 +95,16 @@ namespace SpatialDemand.Mod
                 None = new[] { ComponentType.ReadOnly<Game.Objects.OutsideConnection>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
             });
             commuters = GetEntityQuery(ComponentType.ReadOnly<CommuterHousehold>(), ComponentType.Exclude<Deleted>());
+            homesOnMarket = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<ResidentialProperty>(), ComponentType.ReadOnly<PropertyOnMarket>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Renter>() },
+                None = new[] { ComponentType.ReadOnly<Abandoned>(), ComponentType.ReadOnly<Condemned>(), ComponentType.ReadOnly<Game.Objects.UnderConstruction>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
+            housed = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Household>(), ComponentType.ReadOnly<PropertyRenter>() },
+                None = new[] { ComponentType.ReadOnly<TouristHousehold>(), ComponentType.ReadOnly<CommuterHousehold>(), ComponentType.ReadOnly<MovingAway>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
             workers = GetEntityQuery(ComponentType.ReadOnly<Worker>(), ComponentType.Exclude<Deleted>());
             Enabled = false;
         }
@@ -81,6 +116,7 @@ namespace SpatialDemand.Mod
             base.OnGamePreload(purpose, mode);
             cache.Clear();
             RefreshedFrame = 0;
+            lastCensus = uint.MaxValue;
         }
 
         // Reads the labour market as it stands. Call after completing jobs.
@@ -90,7 +126,16 @@ namespace SpatialDemand.Mod
             cache.Clear();
             Array.Clear(Pool, 0, Pool.Length);
             Array.Clear(FreeJobs, 0, FreeJobs.Length);
-            Array.Clear(Employed, 0, Employed.Length);
+            // Who works where is read less often than the rest: it walks every employee.
+            bool census = lastCensus == uint.MaxValue || unchecked(frame - lastCensus) >= 4096;
+            var residentsByEducation = new double[Staffing.Levels];
+            if (census)
+            {
+                lastCensus = frame;
+                Array.Clear(Employed, 0, Employed.Length);
+                Array.Clear(MovingUp, 0, MovingUp.Length);
+                Array.Clear(MovingUpFrom, 0, MovingUpFrom.Length);
+            }
             using (var people = jobless.ToEntityArray(Allocator.Temp))
                 foreach (var person in people)
                 {
@@ -112,9 +157,18 @@ namespace SpatialDemand.Mod
             using (var places = providers.ToEntityArray(Allocator.Temp))
                 foreach (var place in places)
                 {
-                    if (em.HasBuffer<Employee>(place))
+                    if (census && em.HasBuffer<Employee>(place))
                         foreach (var employee in em.GetBuffer<Employee>(place, true))
-                            Employed[Math.Min(Staffing.Levels - 1, (int)employee.m_Level)]++;
+                        {
+                            int held = Math.Min(Staffing.Levels - 1, (int)employee.m_Level);
+                            Employed[held]++;
+                            if (!em.HasComponent<Citizen>(employee.m_Worker)) continue;
+                            int education = Math.Min(Staffing.Levels - 1, Math.Max(0, em.GetComponentData<Citizen>(employee.m_Worker).GetEducationLevel()));
+                            if (education > held) { MovingUp[education]++; MovingUpFrom[held]++; }
+                            bool commuter = em.HasComponent<HouseholdMember>(employee.m_Worker) &&
+                                            em.HasComponent<CommuterHousehold>(em.GetComponentData<HouseholdMember>(employee.m_Worker).m_Household);
+                            if (!commuter) residentsByEducation[education]++;
+                        }
                     var site = em.HasComponent<PropertyRenter>(place) ? em.GetComponentData<PropertyRenter>(place).m_Property : place;
                     if (site == Entity.Null || !em.HasComponent<Building>(site)) continue;
                     var building = em.GetComponentData<Building>(site);
@@ -124,6 +178,28 @@ namespace SpatialDemand.Mod
             Workplaces = n;
             AverageReachLow = n > 0 ? low / n : 0;
             AverageReachHigh = n > 0 ? high / n : 0;
+
+            if (census)
+            {
+                // Newcomers: each free home brings the workers an occupied home has now,
+                // with the education of today's working residents.
+                int free = 0;
+                using (var homes = homesOnMarket.ToEntityArray(Allocator.Temp))
+                    foreach (var home in homes)
+                    {
+                        var prefab = em.GetComponentData<PrefabRef>(home).m_Prefab;
+                        if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                        int taken = 0;
+                        foreach (var r in em.GetBuffer<Renter>(home, true)) if (em.HasComponent<Household>(r.m_Renter)) taken++;
+                        free += Math.Max(0, em.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential) - taken);
+                    }
+                FreeHomes = free;
+                double labour = 0;
+                for (int i = 0; i < Staffing.Levels; i++) { residentsByEducation[i] += Pool[i]; labour += residentsByEducation[i]; }
+                int occupied = housed.CalculateEntityCount();
+                double perHome = occupied > 0 ? labour / occupied : 0;
+                for (int i = 0; i < Staffing.Levels; i++) Newcomers[i] = labour > 0 ? free * perHome * residentsByEducation[i] / labour : 0;
+            }
 
             // The game lets commuters in while commuter households times its ratio limit
             // are fewer than the people in work.
@@ -213,15 +289,29 @@ namespace SpatialDemand.Mod
                 for (int i = 0; i < Staffing.Levels; i++) p.JobsByLevel[i] = mix[i];
                 Reach(edge, curvePosition, out double low, out double high);
                 p.ReachLow = low; p.ReachHigh = high;
-                // A day or so in, a new workplace holds about the share of its jobs that
-                // the city's workplaces hold of theirs: the game's job search evens out
-                // how full workplaces are, and new residents keep arriving. So the supply
-                // is everyone working at a level or out of work with that education, and
-                // the competition is every job at that level, filled or free. Counting
-                // only people out of work at the moment predicted almost no staff.
+                // The supply at each level is everyone who works there or would come to
+                // it from one of the sources above; the competition is every job at that
+                // level, filled or free.
                 var supply = new double[Staffing.Levels];
                 var jobsElsewhere = new double[Staffing.Levels];
-                for (int i = 0; i < Staffing.Levels; i++) { supply[i] = Pool[i] + Employed[i]; jobsElsewhere[i] = Employed[i] + FreeJobs[i]; }
+                // Whose search for a better job the game would allow, by education.
+                double betterJobs = 0, movers = 0, moversAll = 0;
+                var open = new bool[Staffing.Levels];
+                for (int i = 0; i < Staffing.Levels; i++)
+                {
+                    betterJobs += FreeJobs[i] + p.JobsByLevel[i];
+                    open[i] = betterJobs > BetterJobsNeeded;
+                    moversAll += MovingUp[i];
+                    if (open[i]) movers += MovingUp[i];
+                }
+                double leaving = moversAll > 0 ? movers / moversAll : 0;
+                for (int i = 0; i < Staffing.Levels; i++)
+                {
+                    supply[i] = Math.Max(0, Pool[i] + Newcomers[i] + Employed[i] + (open[i] ? MovingUp[i] : 0) - leaving * MovingUpFrom[i]);
+                    jobsElsewhere[i] = Employed[i] + FreeJobs[i];
+                    p.OutOfWork += Pool[i]; p.Newcomers += Newcomers[i];
+                }
+                p.MovingUp = movers;
                 p.Filled = Staffing.Fill(new StaffingInputs
                 {
                     Jobs = p.JobsByLevel, Pool = supply, CompetingJobs = jobsElsewhere, CommuterRoom = CommuterRoom,

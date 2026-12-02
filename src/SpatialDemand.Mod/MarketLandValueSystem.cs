@@ -275,7 +275,7 @@ namespace SpatialDemand.Mod
                 EmptyDaysBeforeStepDown = 2,
             };
             // What stands on each street, and one building to stand for it.
-            var units = new Dictionary<Entity, (int units, int occupied, int building, Entity like, bool homes)>();
+            var units = new Dictionary<Entity, (int units, int occupied, int building, Entity home, Entity premise)>();
             using (var list = buildings.ToEntityArray(Allocator.Temp))
                 foreach (var b in list)
                 {
@@ -288,7 +288,14 @@ namespace SpatialDemand.Mod
                     int n = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties();
                     int taken = uc ? 0 : em.GetBuffer<Renter>(b, true).Length;
                     units.TryGetValue(edge, out var u);
-                    if (uc) u.building += n; else { u.units += n; u.occupied += Math.Min(n, taken); if (u.like == Entity.Null) { u.like = b; u.homes = em.HasComponent<ResidentialProperty>(b); } }
+                    if (uc) u.building += n;
+                    else
+                    {
+                        u.units += n; u.occupied += Math.Min(n, taken);
+                        // One building of each use stands for that use on the street.
+                        if (em.HasComponent<ResidentialProperty>(b)) { if (u.home == Entity.Null) u.home = b; }
+                        else if (u.premise == Entity.Null) u.premise = b;
+                    }
                     units[edge] = u;
                 }
             HousingProjection.View? homes = null;
@@ -301,22 +308,32 @@ namespace SpatialDemand.Mod
                 units.TryGetValue(entry.Key, out var u);
                 street.EmptyDays = u.occupied < u.units ? street.EmptyDays + 1 : 0;
                 var state = new StreetState { Units = u.units, Occupied = u.occupied, UnderConstruction = u.building, EmptyDays = street.EmptyDays };
-                if (u.units > 0 && u.occupied >= u.units && u.building == 0 && u.like != Entity.Null)
+                if (u.units > 0 && u.occupied >= u.units && u.building == 0 && (u.home != Entity.Null || u.premise != Entity.Null))
                 {
-                    var likePrefab = em.GetComponentData<PrefabRef>(u.like).m_Prefab;
-                    state.RentPerUnit = GameReads.RentPerUnit(em, likePrefab, (float)street.Value, economy);
-                    if (u.homes)
+                    // A street has one land value, and every rent on it follows. Homes
+                    // and premises on it are bid for by different takers, so each use
+                    // is priced and the street only rises when all of them would pay
+                    // more: the use with the least room above its rent decides.
+                    double room = double.PositiveInfinity;
+                    void Weigh(Entity like, double? fill)
+                    {
+                        double rent = GameReads.RentPerUnit(em, em.GetComponentData<PrefabRef>(like).m_Prefab, (float)street.Value, economy);
+                        double left = fill.HasValue ? fill.Value - rent : double.NegativeInfinity;
+                        if (left < room) { room = left; state.RentPerUnit = rent; state.FillPriceForOneMore = fill; }
+                    }
+                    if (u.home != Entity.Null)
                     {
                         homes ??= housing.Build(economy);
-                        if (homes != null) state.FillPriceForOneMore = housing.OneMoreFillPrice(homes, u.like);
+                        Weigh(u.home, homes != null ? housing.OneMoreFillPrice(homes, u.home) : null);
                     }
-                    else
+                    if (u.premise != Entity.Null)
                     {
+                        var likePrefab = em.GetComponentData<PrefabRef>(u.premise).m_Prefab;
                         premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
-                        var pos = em.GetComponentData<Game.Objects.Transform>(u.like).m_Position;
-                        state.FillPriceForOneMore = business.FillPrice(premises,
-                            new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(u.like).m_CurvePosition },
-                            em.GetComponentData<BuildingPropertyData>(likePrefab), Entity.Null, out _);
+                        var pos = em.GetComponentData<Game.Objects.Transform>(u.premise).m_Position;
+                        Weigh(u.premise, business.FillPrice(premises,
+                            new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(u.premise).m_CurvePosition },
+                            em.GetComponentData<BuildingPropertyData>(likePrefab), Entity.Null, out _));
                     }
                     priced++;
                 }

@@ -11,6 +11,16 @@ namespace SpatialDemand.Core
         public double Income;
         public double CurrentScore = double.NegativeInfinity;
         public bool NeedsSupport;
+        // What the household spent in shops over the last day.
+        public double Spending;
+
+        // The most rent the household would offer for a home: what its income leaves
+        // after a day's shopping. The game lets it rent anything below its whole
+        // income, but a rent set by that leaves nothing to live on, and a street's rent
+        // would climb until its households could not shop. A supported household can
+        // take a home at any rent and pays with money it does not have, so it does not
+        // bid a rent up.
+        public double Bid => NeedsSupport ? 0 : Math.Max(0, Income - Math.Max(0, Spending));
     }
 
     // Free homes in one building or proposal, at one rent per home.
@@ -28,7 +38,12 @@ namespace SpatialDemand.Core
         // Households take, in turn, the best-scoring home they can afford among those
         // still free, if it beats the home they have. Returns homes taken per option.
         public static int[] Project(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOption> options,
-            Func<int, int, double> score)
+            Func<int, int, double> score) => Project(seekers, options, score, -1);
+
+        // The same, with one option being priced: a household takes that one only at a
+        // rent within its bid, where the others follow the game's rule.
+        public static int[] Project(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOption> options,
+            Func<int, int, double> score, int priced)
         {
             var taken = new int[options.Count];
             for (int h = 0; h < seekers.Count; h++)
@@ -38,7 +53,9 @@ namespace SpatialDemand.Core
                 double bestScore = seeker.CurrentScore;
                 for (int o = 0; o < options.Count; o++)
                 {
-                    if (taken[o] >= options[o].Units || !Affordable(seeker, options[o].Rent)) continue;
+                    if (taken[o] >= options[o].Units) continue;
+                    bool within = o == priced && !seeker.NeedsSupport ? options[o].Rent < seeker.Bid : Affordable(seeker, options[o].Rent);
+                    if (!within) continue;
                     double s = score(h, o);
                     if (s > bestScore) { bestScore = s; best = o; }
                 }
@@ -80,8 +97,8 @@ namespace SpatialDemand.Core
             double? best = null;
             for (int h = 0; h < seekers.Count; h++)
             {
-                if (!(scoreOfUnit(h) > outcomes[h])) continue;
-                double rent = seekers[h].NeedsSupport ? maxRent : Math.Min(maxRent, seekers[h].Income - 0.01);
+                if (seekers[h].NeedsSupport || !(scoreOfUnit(h) > outcomes[h])) continue;
+                double rent = Math.Min(maxRent, seekers[h].Bid - 0.01);
                 if (rent > 0 && (best == null || rent > best)) best = rent;
             }
             return best;
@@ -102,12 +119,12 @@ namespace SpatialDemand.Core
                 bool Fills(double rent)
                 {
                     proposed.Rent = rent;
-                    return Project(seekers, options, score)[proposal] >= proposed.Units;
+                    return Project(seekers, options, score, proposal)[proposal] >= proposed.Units;
                 }
-                // Rent must be below income, so the candidates sit just under each income.
+                // Rent must be within a household's bid, so the candidates sit just under each.
                 var rents = new List<double> { 0, maxRent };
                 foreach (var s in seekers)
-                    if (!s.NeedsSupport && s.Income > 0) rents.Add(Math.Min(maxRent, Math.Max(0, s.Income - 0.01)));
+                    if (!s.NeedsSupport && s.Bid > 0) rents.Add(Math.Min(maxRent, Math.Max(0, s.Bid - 0.01)));
                 var candidates = rents.Distinct().OrderBy(r => r).ToList();
                 if (!Fills(candidates[0])) return null;
                 int lo = 0, hi = candidates.Count - 1;

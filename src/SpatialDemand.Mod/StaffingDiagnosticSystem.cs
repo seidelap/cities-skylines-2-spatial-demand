@@ -74,6 +74,7 @@ namespace SpatialDemand.Mod
             var labour = book.Labour;
 
             Mod.Log.Info($"staffing mode={BusinessBook.StaffingMode}: residents out of work by education {Levels(labour.Pool)}, in work by job level {Levels(labour.Employed)}, free jobs by level {Levels(labour.FreeJobs)}, " +
+                         $"{labour.FreeHomes} free homes bringing newcomers by education {Levels(labour.Newcomers)}, working below their education {Levels(labour.MovingUp)}, " +
                          $"room for {labour.CommuterRoom:F0} more commuters; {labour.Workplaces} workplaces, average worker reach {labour.AverageReachLow:F2} less educated, {labour.AverageReachHigh:F2} educated");
 
             // The game's formulas against the game's own records for existing companies.
