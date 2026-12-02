@@ -18,6 +18,11 @@ from the source snapshot in [references](references.md), not the current game.
   Observe.** Nearby averaging in the core with 10 tests, the site records service, and
   the site records diagnostic. The game's company figures need interpreting before
   step 3 relies on them. See [in-game checks](in-game-checks.md).
+- **Steps 3 to 7 (version 0.7.0) are built and checked in the game in Observe and
+  Apply,** except a business placement, which the test city gave no chance for, and
+  switching off mid-game. Business sites are judged by their advantage over what the
+  same type makes where its kind is now, because the game's statistics show whole
+  sectors losing money in a young city.
 
 ## How the mod is called
 
@@ -192,11 +197,11 @@ The mod deletes proposals it rejects before the game turns them into buildings.
 1. **Foundation.** Done.
 2. **Site records and nearby averaging,** with an Off / Observe diagnostic that logs
    them, so they can be checked in the game before anything depends on them. Done.
-3. **Business type by site,** Observe first, then Apply.
-4. **Home score adapter, seeker recorder and move-in projection.**
-5. **Market land value,** Observe first (logged beside the game's value), then Apply.
-6. **Construction by fill price:** the gate, then the bypass.
-7. **Demand display.**
+3. **Business type by site,** Observe first, then Apply. Built; placement not yet seen.
+4. **Home score adapter, seeker recorder and move-in projection.** Done.
+5. **Market land value,** Observe first (logged beside the game's value), then Apply. Done.
+6. **Construction by fill price:** the gate, then the bypass. Done.
+7. **Demand display.** Done: it sets the zoning demand bars; no per-lot answer yet.
 
 Each step can be compiled only on the Windows machine with the game installed. The
 core pieces of every step can be tested on any machine.

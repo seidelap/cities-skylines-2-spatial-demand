@@ -53,6 +53,61 @@ Findings to settle before step 3 uses company figures:
   inputs are recorded elsewhere (for example the trade cost buffer) or not at all.
 - Shop customers were 0, then 9, in the same month.
 
+## Version 0.7.0 — the whole local demand model
+
+What exists: business type by site, market land value and rents, construction by
+fill price with the switch that ignores the citywide demand bars, and the demand
+display, each Off / Observe / Apply (display Off / On), on the shared services from
+0.6.1 plus the business book and site market, the home score adapter, the seeker
+recorder, the housing projection and the proposal evaluator.
+
+Results, 2 December 2026, game 1.6.4f1, on Pittston (population 234 falling to about
+150: the city has no power or water, so residents leave). Land value checks were set to
+16 a day so steps show within minutes.
+
+- **Build:** 0 warnings and 0 errors after one fix (an ambiguous type name); 53 of 53
+  core tests passed.
+- **Settings:** every group and option renders in the Spatial Demand tab.
+- **Observe** (all capabilities, about 8 minutes):
+  - Market land value: 123 segments, 25 to 27 with buildings. Shadow values stepped
+    up on full streets with a higher bid and down on streets empty at two checks in a
+    row, for example 26.8 market against 26.8 game, 7.1 against 7.7. Checks took 6 to
+    19 ms. 118 to 172 home seekers recorded.
+  - Construction: judged the game's proposals; one house would build (fill price
+    3,300 against a floor rent of 17).
+  - Business type by site: 9 industrial and 11 shop seekers, but the only free premises
+    fitted none of them, so nothing to place.
+- **Apply** (all capabilities, about 6 minutes, ignoring the demand bars):
+  - Market land value took the segments out of the game's update and set the
+    lot-ranking weights from −0.50 to +0.50 (residential, industrial) and 0
+    (commercial). Values stepped up and down; rents follow through the game's formula.
+  - Construction judged 1,859 proposals made past the bars: 27 built (18 houses, 9
+    industrial), 1,832 rejected, almost all the same top-ranked lot proposed again
+    every 16 frames.
+  - Demand display: bars set to local shares, residential-low 10 % and industrial 5 %.
+  - Business type by site: still no compatible free premises, so no placement and no
+    rent request yet. **Not yet seen in the game.**
+- **Release on unload:** every capability logged its release on exit; land value
+  segments and lot-ranking weights were handed back; unloaded with no errors.
+- **Save and reload:** an autosave made under Apply loaded with every capability Off,
+  with no errors, and the mod did no work.
+- **Faults:** none in any run.
+
+Fixed during the session:
+
+- The game's statistics show whole sectors losing money in a young city (industrial
+  wages about 19,000 against income about 6,000 a day), so absolute margins rejected
+  every site. Sites are now judged by their advantage over what companies of the same
+  type make where they are now.
+- The gate rejected houses on a sample of one recorded seeker just after loading. It
+  now leaves homes to the game until 20 seekers have been recorded.
+- A re-proposed lot is judged once and reused for 2,048 frames, and logged once.
+
+Not yet checked in the game: a business placement and its receipt, switching a
+capability from Apply to Off mid-game (only the release on unload was seen), and the
+last two fixes above. Clicking through the remote desktop is unreliable (each click
+lands where the previous one was), which made mid-game settings changes impractical.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
