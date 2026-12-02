@@ -20,6 +20,8 @@ from the source snapshot in [references](references.md), not the current game.
   step 3 relies on them. See [in-game checks](in-game-checks.md).
 - **Steps 3 to 7 (version 0.7.0) are built and checked in the game in Observe and
   Apply,** including a business placement and its receipt, and switching off mid-game.
+- **Version 0.9.0 adds the staffing projection for business quotes and a map view,**
+  both checked in the game on 1.7.0f1. See "Built in 0.9.0" below.
 - **The three later capabilities (version 0.8.0) are built and checked in the game in
   Observe and Apply:** site-led company entry, outside trade prices with depth, and
   local wages. Business sites are judged by their advantage over what the
@@ -126,6 +128,40 @@ What changed from the plan: trade depth moves the product's price rather than th
 charge at outside connections, because exports are paid at the product's price and
 never read that charge; and local wages are a premium paid on top, not a change to the
 wage the game reads, for the reason in the table.
+
+### Built in 0.9.0
+
+| Addition | Modules | Setting | What it changes |
+|---|---|---|---|
+| Staffing in business quotes | `LabourMarket`, `StaffingDiagnosticSystem`; the fill model in the core | Off / Observe / Apply | Nothing in the game by itself. On Apply a business type's quote at a site uses the staff it could expect there instead of its kind's usual wage bill and income, so it changes what business sites, company entry, construction and market land value decide |
+| Local demand map view | `LocalDemandViewSystem` | Off / On, read when the game starts | Adds one info view to the game's menu. While it is open it writes street and junction colours each frame, after the game has coloured them. Two prefabs for the view and three for its layers are added to the game's prefab list |
+| Entrants in the fill price of premises | `BusinessSiteMarket` | Follows company entry on Apply | A proposed business premise is also bid for by the business types the city already has, not only by companies seeking now |
+
+- **Staffing projection.** Jobs are what the type fits in the building by the game's
+  formula, at the two thirds or more a company starts with. The mix of education
+  levels, output per day and wages come from the game's formulas too. Who fills the
+  jobs is worked out without the game's route search: residents out of work by
+  education take the best job at or below their level, from the top level down,
+  shared with the free jobs at existing workplaces. A site's share is tilted by the
+  game's own per-street figure for how reachable less educated and educated
+  residents are, relative to the city's workplaces. Jobs at the top three levels
+  that residents leave unfilled are filled by commuters up to the room the game's
+  commuter limit leaves; the bottom two levels never draw commuters.
+- **The comparison.** A projected quote is compared with the type's own companies
+  on the same footing: their output at full building efficiency from the staff they
+  have now, the inputs for it, and the wages and rent they actually pay.
+- **Left out.** Employed residents moving to a better job, the random part of the
+  game's choice of workplace, and building efficiency below full at a new site.
+- **Why entrants count for premises.** With construction applied and the citywide
+  bars ignored, the fill price of a proposed premise came only from companies already
+  seeking. Where the game had no citywide demand it created none, so nothing was
+  built, and company entry had no premise to fill.
+- **Map view.** The layers are vacancy (share of homes and premises on the street
+  that are empty), rent pressure (which way market land value last stepped; needs
+  market land value on Observe or Apply) and local wage premium (needs local wages on
+  Observe or Apply). The game's own views already cover land value, profitability,
+  wealth, population, workplaces, building level, and vacant against occupied
+  buildings and suitability per zone type.
 
 ## Downstream effects of each thing the mod writes
 

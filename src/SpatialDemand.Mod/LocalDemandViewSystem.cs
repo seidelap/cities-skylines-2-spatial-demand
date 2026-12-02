@@ -246,7 +246,6 @@ namespace SpatialDemand.Mod
             }
             else
             {
-                double most = Math.Max(0.01, (Mod.Settings?.WageMaxPercent ?? 50) / 100.0);
                 var sums = new Dictionary<Entity, (double sum, int n)>();
                 foreach (var premium in wages.Premiums)
                 {
@@ -259,7 +258,10 @@ namespace SpatialDemand.Mod
                     sums.TryGetValue(edge, out var s);
                     sums[edge] = (s.sum + premium.Value, s.n + 1);
                 }
-                // The middle of the scale is no premium; the ends are the highest premium either way.
+                // The middle of the scale is no premium; the ends are the largest premium
+                // on any street now, or 5 % if none is that large, so small premiums show.
+                double most = 0.05;
+                foreach (var s in sums) most = Math.Max(most, Math.Abs(s.Value.sum / s.Value.n));
                 foreach (var s in sums) edgeValues[s.Key] = Scale(0.5 + 0.5 * (s.Value.sum / s.Value.n) / most);
             }
             // A junction takes the strongest value of the streets that meet there.

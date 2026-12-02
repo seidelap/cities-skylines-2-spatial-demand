@@ -8,6 +8,10 @@ of them is distributed in this repository.
   [bworthy89/roadmod at 5b49a4f](https://github.com/bworthy89/roadmod/tree/5b49a4fc0c572f2b5133df83083ebb4afe2f76a6/New%20folder).
   Anything read there must be confirmed against the installed game, first by
   compiling and then in play.
+- **Game source for the installed version.** From version 0.9.0 the checks were made
+  against the game's own code for 1.7.0f1 (2 December 2026), decompiled locally from
+  an installed game with `tools/decompile-game.sh`. It is kept outside this
+  repository. The formulas the mod relies on were unchanged from the snapshot above.
 - **Official mod template.** Entry point, settings and localization, including
   dropdown settings from enum properties:
   [StockModTemplatesDiffer](https://github.com/CitiesSkylinesModding/StockModTemplatesDiffer/tree/main/dotnet).
