@@ -85,9 +85,12 @@ Results, 2 December 2026, game 1.6.4f1, on Pittston (population 234 falling to a
     industrial), 1,832 rejected, almost all the same top-ranked lot proposed again
     every 16 frames.
   - Demand display: bars set to local shares, residential-low 10 % and industrial 5 %.
-  - Business type by site: still no compatible free premises, so no placement and no
-    rent request yet. **Not yet seen in the game.**
-- **Release on unload:** every capability logged its release on exit; land value
+  - Business type by site: in a second Apply run, with the two fixes below, it placed
+    a Machinery company at a new industrial building where it does 2,371 a day better
+    than its kind's usual margin (here: revenue 2,960, inputs 1,600, wages 5,000, rent
+    2,248). The rent request went through and the receipt check confirmed the company
+    moved in (proposed 1, submitted 1, settled 1, refused 0).
+- **Release on unload** (after both Apply runs): every capability logged its release on exit; land value
   segments and lot-ranking weights were handed back; unloaded with no errors.
 - **Save and reload:** an autosave made under Apply loaded with every capability Off,
   with no errors, and the mod did no work.
@@ -103,10 +106,14 @@ Fixed during the session:
   now leaves homes to the game until 20 seekers have been recorded.
 - A re-proposed lot is judged once and reused for 2,048 frames, and logged once.
 
-Not yet checked in the game: a business placement and its receipt, switching a
-capability from Apply to Off mid-game (only the release on unload was seen), and the
-last two fixes above. Clicking through the remote desktop is unreliable (each click
-lands where the previous one was), which made mid-game settings changes impractical.
+Not yet checked in the game: switching a capability from Apply to Off mid-game (the
+same release code ran on unload, and an Apply save reloaded cleanly with everything
+Off), the minimum-seeker and repeat-lot fixes under a stream of proposals (no empty
+zoned lots were left in the second Apply run), and an Observe comparison of the mod's
+business choice with the game's. Clicking through the remote desktop is unreliable
+(a click often lands where the pointer was before), which made dropdowns, saving and
+road building impractical; settings were changed by editing the settings file between
+launches.
 
 ## For every capability that is added
 

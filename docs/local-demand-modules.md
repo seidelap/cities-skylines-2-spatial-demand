@@ -19,8 +19,8 @@ from the source snapshot in [references](references.md), not the current game.
   the site records diagnostic. The game's company figures need interpreting before
   step 3 relies on them. See [in-game checks](in-game-checks.md).
 - **Steps 3 to 7 (version 0.7.0) are built and checked in the game in Observe and
-  Apply,** except a business placement, which the test city gave no chance for, and
-  switching off mid-game. Business sites are judged by their advantage over what the
+  Apply,** including a business placement and its receipt. Switching off mid-game is
+  not yet checked. Business sites are judged by their advantage over what the
   same type makes where its kind is now, because the game's statistics show whole
   sectors losing money in a young city.
 
@@ -197,7 +197,7 @@ The mod deletes proposals it rejects before the game turns them into buildings.
 1. **Foundation.** Done.
 2. **Site records and nearby averaging,** with an Off / Observe diagnostic that logs
    them, so they can be checked in the game before anything depends on them. Done.
-3. **Business type by site,** Observe first, then Apply. Built; placement not yet seen.
+3. **Business type by site,** Observe first, then Apply. Done.
 4. **Home score adapter, seeker recorder and move-in projection.** Done.
 5. **Market land value,** Observe first (logged beside the game's value), then Apply. Done.
 6. **Construction by fill price:** the gate, then the bypass. Done.
