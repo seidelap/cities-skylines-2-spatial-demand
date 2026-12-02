@@ -394,6 +394,41 @@ Results, 2 December 2026, game 1.7.0f1, a few minutes of 0.12.1 on the same city
 - **Not checked:** the averaging rule for businesses over any length of time, the
   turn-away log, and anything about homes.
 
+## Version 0.13 — homes valued by score and wellbeing: the minimum blocks every offer
+
+**Do not run 0.13.0 with market land value or construction on Apply.** The minimum
+consumption it holds back is more than anyone earns, so no household offers anything
+for a home: home streets cannot rise, and by the code every proposed home building is
+rejected as one that would not fill.
+
+Results, 2 December 2026, game 1.7.0f1, the same city, market land value on Observe
+and everything else on Apply, about half a game day per run.
+
+- **Build:** 0 warnings and 0 errors; 101 of 101 core tests passed.
+- **The game's live settings** (they are not the defaults in its code):
+  - Wages a day by job level 1,200, 1,500, 2,000, 2,500, 3,000; pension 1,200,
+    unemployment benefit 800, family allowance 400.
+  - Goods used per person per day: 256 times 20 times a factor from 0.5 to 6.5 that
+    rises with wealth. The least is 2,560; with 5,000 held it is 33,280.
+  - Income after tax is about 1,300 a resident. So the game's consumption rate is not
+    a day mistaken for a month in our reading: households want far more than they
+    earn and run out of goods (1,300 to 9,700 held across 194 households).
+- **Offers with the minimum:** none of 300 recent seekers offers anything.
+- **Offers without it, read only,** for one more home like each of 60 occupied
+  buildings: middle 1,899 to 2,086 a day against 57 paid there, all 60 above the rent.
+  - Holding back 782 a person (where the game's consumption wellbeing is zero) gives
+    almost the same, 1,899 to 2,058. The minimum decides who can offer, not how much
+    the most eager household offers.
+  - Middle seeker income is 1,600. No homes are free and about 155 of 300 seekers
+    would be left with none. Rents paid were low because the game's own land value
+    had taken over while ours only watched.
+- **Businesses, predicted against measured at half a day,** stock counted: shops
+  revenue 102%, inputs 87%, other costs 101%; industry revenue 89%, other costs 88%;
+  offices revenue 88%, other costs 89%; the one placed company followed long enough
+  revenue 106%, costs 123%. Industry inputs are still unreliable (40% to 227%).
+- **Not checked:** anything with market land value on Apply; homes taken against the
+  projection, since no home was free; extractors.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.

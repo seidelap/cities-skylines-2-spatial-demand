@@ -309,7 +309,10 @@ a valuation of a home built from the game's own two measures.
   - A household left with none compares against the average resident's home at the
     average cost, as that would be for a household of its own income and size.
   - No offer leaves a household less than the least the game has it consume: 256
-    times the consumption rate at its lowest, per person per day.
+    times the consumption rate at its lowest, per person per day. **This is broken
+    with the game's live settings:** the least is 2,560 a person, about twice income,
+    so nobody offers anything. What replaces it is not yet decided. See
+    [in-game checks](in-game-checks.md).
   - It offers only for a home the game's own score ranks above what it gets
     otherwise. A household the game supports offers nothing.
 - **Where it is used.** For the rent one more home on a full street would fetch, and
