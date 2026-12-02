@@ -27,6 +27,8 @@ from the source snapshot in [references](references.md), not the current game.
   local wages. Business sites are judged by their advantage over what the
   same type makes where its kind is now, because the game's statistics show whole
   sectors losing money in a young city.
+- **Version 0.13 values a home by the game's home score plus its wellbeing from spare
+  income,** in place of 0.12's spending estimate. See "Built in 0.13" below.
 - **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
   source. Systems live for the whole game session, so every capability and service
   now forgets the loaded city before another save loads. See
@@ -287,6 +289,47 @@ would offer for a home, and how an unprofitable company is kept from taking prem
 - **The game's own yardstick.** The game treats rent between 30% and 70% of income as
   the ideal band: a household outside it looks for another home up to four times as
   often. In the test city home rents were 1% to 7% of income.
+
+### Built in 0.13
+
+No new setting. This replaces 0.12's household spending estimate, which was wrong, with
+a valuation of a home built from the game's own two measures.
+
+- **What a home is worth to a household.** The game's home score, which has no rent
+  in it, plus ten times the wellbeing the game's happiness gives for what income
+  leaves each person after the home is paid for:
+  `score + 10 × W((income − rent − bills) / household size)`.
+  - `W` is the game's own curve, held between −40 and 40. The game's happiness counts
+    it beside the parts of a home's quality, which the home score weights by ten.
+  - Bills are the home's share of the building's upkeep and of city fees.
+- **What a household would offer.** The rent at which the home stops being better
+  than what the household gets otherwise.
+  - A household with a home, or one the projection gives a free home, compares
+    against that home at what it costs.
+  - A household left with none compares against the average resident's home at the
+    average cost, as that would be for a household of its own income and size.
+  - No offer leaves a household less than the least the game has it consume: 256
+    times the consumption rate at its lowest, per person per day.
+  - It offers only for a home the game's own score ranks above what it gets
+    otherwise. A household the game supports offers nothing.
+- **Where it is used.** For the rent one more home on a full street would fetch, and
+  for the rent at which a proposed building fills. The game still decides where
+  households move, by its own score and its rule that rent is below income.
+- **Sitting tenants.** A household pulls its street down only when its income, less
+  the home's bills, no longer covers the rent, which is when the game has it leave.
+- **Removed:** the shopping estimate, other spending per resident, school fees and
+  the cushion. The game's consumption rule is not spending: it is what a household
+  would use if it could keep restocking, and households run out of money first.
+- **What holds the level of rents.** Free homes do: a household that could take a
+  free home offers for a full street only that home's cost plus what the difference
+  in quality is worth to it. With no free homes anywhere, households left with none
+  compare against the average home, so rents can climb together until offers reach
+  what incomes allow. More homes end that.
+- **Prediction check.** The household census no longer uses a spending estimate. It
+  reports income left after rent and bills, the game's own count of goods used, and
+  the average wellbeing from spare income. A new line reports what recent seekers
+  would offer for a home like the average resident's. The game's live economy
+  settings are logged once per city.
 
 ## Downstream effects of each thing the mod writes
 

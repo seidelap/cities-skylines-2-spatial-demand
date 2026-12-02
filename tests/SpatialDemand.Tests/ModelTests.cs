@@ -43,24 +43,6 @@ internal static class ModelTests
             Assert.Equal("at-the-highest", MarketLandValue.StepByPull(300, 1400, 1400, 0, rules).reason);
         });
 
-        test("a household's spending follows the game's consumption rate and a cushion", () =>
-        {
-            Assert.Equal(1.5 * 2 * 3 * 256, HouseholdBudget.Shopping(1.5, 2, 3, 256));
-            Assert.Equal(0.0, HouseholdBudget.Saving(5000));
-            Assert.Equal(1000.0 / 12, HouseholdBudget.Saving(0));
-            Assert.Equal(900 + 100 + 50 + 25.0, HouseholdBudget.Spending(900, 100, 50, 700));
-        });
-
-        test("a home's own bills come off what a household offers for it", () =>
-        {
-            var seekers = new[] { new HomeSeeker { Income = 1000, Spending = 300 } };
-            var price = HomeMarket.SingleUnitFillPrice(seekers, new[] { 0.0 }, h => 5, 9000, 150);
-            Assert.True(price.HasValue && Math.Abs(price.Value - 549.99) < 1e-6, $"got {price}");
-            var options = new[] { new HomeOption { Units = 1, Rent = 0 } };
-            var fill = HomeMarket.FillPrice(seekers, options, 0, (h, o) => 1, 5000, 150);
-            Assert.True(fill.HasValue && Math.Abs(fill.Value - 549.99) < 1e-6, $"got {fill}");
-        });
-
         test("the strongest use that fills a street sets its value", () =>
         {
             var homes = new UseOnStreet { Units = 10, Occupied = 10, RentPerUnit = 100, FillPriceForOneMore = 400 };
@@ -93,24 +75,6 @@ internal static class ModelTests
             Assert.Equal(300.0, ConstructionGate.RentToCover(300, 2000, false));
             Assert.Equal(2000.0, ConstructionGate.RentToCover(300, 2000, true));
             Assert.Equal(300.0, ConstructionGate.RentToCover(300, 100, true));
-        });
-
-        test("a household's bid leaves room for its shopping, and a supported one does not bid", () =>
-        {
-            Assert.Equal(700.0, new HomeSeeker { Income = 1000, Spending = 300 }.Bid);
-            Assert.Equal(0.0, new HomeSeeker { Income = 100, Spending = 300 }.Bid);
-            Assert.Equal(0.0, new HomeSeeker { Income = 1000, NeedsSupport = true }.Bid);
-            var seekers = new[] { new HomeSeeker { Income = 1000, Spending = 300 }, new HomeSeeker { Income = 5000, NeedsSupport = true } };
-            var price = HomeMarket.SingleUnitFillPrice(seekers, new[] { 0.0, 0.0 }, h => 5, 9000);
-            Assert.True(price.HasValue && Math.Abs(price.Value - 699.99) < 1e-6, $"got {price}");
-        });
-
-        test("a proposal's fill price stops at what its takers would offer", () =>
-        {
-            var seekers = new[] { new HomeSeeker { Income = 1000, Spending = 400 }, new HomeSeeker { Income = 800, Spending = 100 } };
-            var options = new[] { new HomeOption { Units = 2, Rent = 0 } };
-            var price = HomeMarket.FillPrice(seekers, options, 0, (h, o) => 1, 5000);
-            Assert.True(price.HasValue && Math.Abs(price.Value - 599.99) < 1e-6, $"got {price}");
         });
 
         // Business sites
@@ -154,6 +118,10 @@ internal static class ModelTests
 
         // Homes
         HomeSeeker S(double income, double current = double.NegativeInfinity) => new HomeSeeker { Income = income, CurrentScore = current };
+        // No wellbeing from spare income and no floor: a household offers all the game lets it pay.
+        var plain = new HomeValuation();
+        // Wellbeing from -40 with nothing to spare to +40 at 800 a person, a point for every 10.
+        var felt = new HomeValuation { Wellbeing = spare => spare / 10 - 40 };
         test("households take the best home they can afford", () =>
         {
             var seekers = new[] { S(100), S(100) };
@@ -171,47 +139,103 @@ internal static class ModelTests
             Assert.True(!HomeMarket.Affordable(S(100), 100));
             Assert.True(HomeMarket.Affordable(new HomeSeeker { Income = 0, NeedsSupport = true }, 500));
         });
+        test("a home is worth its score plus the wellbeing of what its cost leaves each person", () =>
+        {
+            var two = new HomeSeeker { Income = 1000, Size = 2 };
+            Near(50, felt.Total(two, 50, 200));            // 400 a person: no wellbeing either way
+            Near(50 - 400, felt.Total(two, 50, 1000));     // nothing left: the game's lowest
+            Near(50 + 400, felt.Total(new HomeSeeker { Income = 5000 }, 50, 0)); // held at the game's highest
+        });
+        test("a household offers the rent at which a better home stops being better", () =>
+        {
+            // It has a home scoring 0 that costs 200 and leaves it 800: worth 400 to it.
+            var seeker = new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 };
+            double has = felt.Total(seeker, 0, 200);
+            // A home scoring 100 more is worth 100 more rent, at a point of wellbeing for every 10.
+            Near(300, felt.Bid(seeker, 100, 0, has, 5000)!.Value, 1e-6);
+            // The home's own bills come off the offer.
+            Near(250, felt.Bid(seeker, 100, 50, has, 5000)!.Value, 1e-6);
+            // A home that is no better even free gets no offer.
+            Assert.True(felt.Bid(seeker, -200, 0, has, 5000) == null);
+            // A richer household keeps the game's highest wellbeing over a wide range of rents and offers more.
+            var rich = new HomeSeeker { Income = 3000, CurrentScore = 0, CurrentCost = 200 };
+            Near(2300, felt.Bid(rich, 100, 0, felt.Total(rich, 0, 200), 5000)!.Value, 1e-6);
+        });
+        test("no offer leaves a household less than the game has it consume", () =>
+        {
+            var floor = new HomeValuation { FloorPerPerson = 250 };
+            Near(400, floor.Bid(new HomeSeeker { Income = 1000, Size = 2 }, 5, 100, null, 5000)!.Value);
+            Assert.True(floor.Bid(new HomeSeeker { Income = 500, Size = 2 }, 5, 100, null, 5000) == null);
+            Assert.True(floor.Bid(new HomeSeeker { Income = 9000, NeedsSupport = true }, 5, 0, null, 5000) == null);
+            Near(700, floor.Bid(new HomeSeeker { Income = 9000 }, 5, 0, null, 700)!.Value);
+        });
+        test("a household with no home compares against the typical resident's home", () =>
+        {
+            var seekers = new[] { new HomeSeeker { Income = 1000, CurrentScore = 20, CurrentCost = 200 }, new HomeSeeker { Income = 600 } };
+            var outcomes = HomeMarket.Settle(seekers, new List<HomeOption>(), (h, o) => 0);
+            var typical = new HomeDeal { Score = 10, Cost = 300 };
+            var references = HomeMarket.References(seekers, outcomes, felt, typical);
+            Near(felt.Total(seekers[0], 20, 200), references[0]!.Value);
+            Near(felt.Total(seekers[1], 10, 300), references[1]!.Value);
+            Assert.True(HomeMarket.References(seekers, outcomes, felt, null)[1] == null);
+            // For a home as good as the typical one it offers the typical cost, whatever its income.
+            Near(300, felt.Bid(seekers[1], 10.0001, 0, references[1], 5000)!.Value, 1e-2);
+        });
         test("fill price is the highest rent at which all proposed homes are taken", () =>
         {
             var seekers = new[] { S(300), S(200), S(100) };
             var options = new List<HomeOption> { new HomeOption { Units = 2, Rent = 0 } };
-            var price = HomeMarket.FillPrice(seekers, options, 0, (h, o) => 1, 1000);
+            var price = HomeMarket.FillPrice(seekers, options, 0, (h, o) => 1, plain, null, 1000);
             Near(199.99, price!.Value, 1e-6);
             Near(0, options[0].Rent); // restored
+        });
+        test("a proposal's fill price is what the last household needed to fill it would offer", () =>
+        {
+            // Both have homes scoring 0 that cost 200; the proposal scores 100 for one and 50 for the other.
+            var seekers = new[] { new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 }, new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 } };
+            var options = new List<HomeOption> { new HomeOption { Units = 2, Rent = 0, Bills = 20 } };
+            var price = HomeMarket.FillPrice(seekers, options, 0, (h, o) => h == 0 ? 100 : 50, felt, null, 5000);
+            Near(230, price!.Value, 1e-6);
+            options[0].Units = 1;
+            Near(280, HomeMarket.FillPrice(seekers, options, 0, (h, o) => h == 0 ? 100 : 50, felt, null, 5000)!.Value, 1e-6);
         });
         test("homes under construction compete for the same seekers", () =>
         {
             var seekers = new[] { S(300), S(200) };
             // option 0 is better and under construction; option 1 is the proposal
             var options = new List<HomeOption> { new HomeOption { Units = 1, Rent = 10 }, new HomeOption { Units = 1, Rent = 0 } };
-            var price = HomeMarket.FillPrice(seekers, options, 1, (h, o) => o == 0 ? 10 : 5, 1000);
+            var price = HomeMarket.FillPrice(seekers, options, 1, (h, o) => o == 0 ? 10 : 5, plain, null, 1000);
             Near(199.99, price!.Value, 1e-6);
         });
         test("no fill price when too few seekers want the proposal", () =>
         {
             var options = new List<HomeOption> { new HomeOption { Units = 3 } };
-            Assert.True(HomeMarket.FillPrice(new[] { S(100) }, options, 0, (h, o) => 1, 1000) == null);
+            Assert.True(HomeMarket.FillPrice(new[] { S(100) }, options, 0, (h, o) => 1, plain, null, 1000) == null);
         });
-        test("supported households cap the fill price at the maximum", () =>
+        test("a supported household does not bid a rent up", () =>
         {
             var options = new List<HomeOption> { new HomeOption { Units = 1 } };
-            var price = HomeMarket.FillPrice(new[] { new HomeSeeker { NeedsSupport = true } }, options, 0, (h, o) => 1, 400);
-            Near(400, price!.Value);
+            Assert.True(HomeMarket.FillPrice(new[] { new HomeSeeker { NeedsSupport = true } }, options, 0, (h, o) => 1, plain, null, 400) == null);
         });
 
-        test("outcomes keep the current home's score when nothing better is free", () =>
+        test("outcomes keep the current home's score and cost when nothing better is free", () =>
         {
-            var seekers = new[] { S(100, 7), S(100) };
-            var options = new List<HomeOption> { new HomeOption { Units = 1, Rent = 10 } };
-            var outcomes = HomeMarket.Outcomes(seekers, options, (h, o) => 9);
-            Near(9, outcomes[0]); Assert.True(double.IsNegativeInfinity(outcomes[1]));
+            var seekers = new[] { new HomeSeeker { Income = 100, CurrentScore = 7, CurrentCost = 30 }, S(100) };
+            var options = new List<HomeOption> { new HomeOption { Units = 1, Rent = 10, Bills = 5 } };
+            var outcomes = HomeMarket.Settle(seekers, options, (h, o) => 9);
+            Near(9, outcomes[0].Score); Near(15, outcomes[0].Cost); Assert.Equal(0, outcomes[0].Option);
+            Assert.True(!outcomes[1].Housed);
+            var stays = HomeMarket.Settle(seekers, options, (h, o) => 9, 0);
+            Near(7, stays[0].Score); Near(30, stays[0].Cost); Assert.Equal(-1, stays[0].Option);
         });
-        test("one extra home goes to the richest household that prefers it", () =>
+        test("one extra home goes to the household that would offer most among those that prefer it", () =>
         {
             var seekers = new[] { S(300, 10), S(200, 0) };
-            var price = HomeMarket.SingleUnitFillPrice(seekers, new[] { 10.0, 0.0 }, h => 5, 1000);
+            var outcomes = HomeMarket.Settle(seekers, new List<HomeOption>(), (h, o) => 0);
+            var references = HomeMarket.References(seekers, outcomes, plain, null);
+            var price = HomeMarket.OneMorePrice(seekers, outcomes, references, h => 5, 0, plain, 1000);
             Near(199.99, price!.Value, 1e-6);
-            Assert.True(HomeMarket.SingleUnitFillPrice(seekers, new[] { 10.0, 6.0 }, h => 5, 1000) == null);
+            Assert.True(HomeMarket.OneMorePrice(seekers, outcomes, references, h => -1, 0, plain, 1000) == null);
         });
 
         // Market land value

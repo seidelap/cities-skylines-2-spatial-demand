@@ -14,44 +14,20 @@ using Unity.Entities;
 
 namespace SpatialDemand.Mod
 {
-    // Shared read-only service: what a household spends in a day apart from rent, so
-    // that what it would offer for a home is what its income really leaves.
-    //   - Shopping, by the game's own rule: a household's stock of goods is counted in
-    //     money and runs down at a rate set by its wealth and size.
-    //   - Other spending in shops (meals out, entertainment and the like), which the
-    //     game pays for separately: what the city's shops take beyond that rule,
-    //     shared per resident. Tourists and commuters buy there too, so this errs high.
-    //   - School fees for its students, and what it puts by towards the cushion the
-    //     game wants before it shops.
-    //   - The home's own bills: its share of the building's upkeep and of the city's
-    //     fees for power, water, sewage and garbage.
-    // Fares, parking and doctor's fees are left out. It never writes to the game.
+    // Shared read-only service: what a household pays in a day for the home itself
+    // besides rent: its share of the building's upkeep and of the city's fees for
+    // power, water, sewage and garbage. What a home is worth to a household is worked
+    // out from its rent and these. It never writes to the game.
     public partial class HouseholdCosts : GameSystemBase
     {
-        private EntityQuery housed;
         private CitySystem citySystem = null!;
-        private SalesMeterSystem sales = null!;
         private uint refreshed = uint.MaxValue;
         private float feeElectricity, feeWater, feeGarbage;
-        private readonly float[] feeSchool = new float[5];
-
-        // For the log: what residents spend in shops by the game's rule, what shops
-        // took, and the spending per resident that the rule does not explain.
-        public double ShoppingByRule { get; private set; }
-        public double ShopTakings { get; private set; }
-        public double OtherPerResident { get; private set; }
-        public int Residents { get; private set; }
 
         protected override void OnCreate()
         {
             base.OnCreate();
             citySystem = World.GetOrCreateSystemManaged<CitySystem>();
-            sales = World.GetOrCreateSystemManaged<SalesMeterSystem>();
-            housed = GetEntityQuery(new EntityQueryDesc
-            {
-                All = new[] { ComponentType.ReadOnly<Household>(), ComponentType.ReadOnly<PropertyRenter>(), ComponentType.ReadOnly<HouseholdCitizen>(), ComponentType.ReadOnly<Game.Economy.Resources>() },
-                None = new[] { ComponentType.ReadOnly<TouristHousehold>(), ComponentType.ReadOnly<CommuterHousehold>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
-            });
             Enabled = false;
         }
 
@@ -61,63 +37,21 @@ namespace SpatialDemand.Mod
         {
             base.OnGamePreload(purpose, mode);
             refreshed = uint.MaxValue;
-            OtherPerResident = 0; ShoppingByRule = 0; ShopTakings = 0; Residents = 0;
         }
 
-        // Reads the city's fees and the spending the rule does not explain. Call after
-        // completing jobs; it does the work at most every 4096 frames.
-        public void Refresh(uint frame, EconomyParameterData economy)
+        // Reads the city's fees. Call after completing jobs; it does the work at most
+        // every 4096 frames.
+        public void Refresh(uint frame)
         {
             if (refreshed != uint.MaxValue && unchecked(frame - refreshed) < 4096) return;
             refreshed = frame;
             var em = EntityManager;
             var city = citySystem.City;
-            if (city != Entity.Null && em.HasBuffer<ServiceFee>(city))
-            {
-                var fees = em.GetBuffer<ServiceFee>(city, true);
-                feeElectricity = ServiceFeeSystem.GetFee(PlayerResource.Electricity, fees);
-                feeWater = ServiceFeeSystem.GetFee(PlayerResource.Water, fees);
-                feeGarbage = ServiceFeeSystem.GetFee(PlayerResource.Garbage, fees);
-                for (int level = 1; level < feeSchool.Length; level++)
-                    feeSchool[level] = ServiceFeeSystem.GetFee(ServiceFeeSystem.GetEducationResource(level), fees);
-            }
-            double byRule = 0; int residents = 0;
-            using (var households = housed.ToEntityArray(Allocator.Temp))
-                foreach (var household in households)
-                {
-                    int members = em.GetBuffer<HouseholdCitizen>(household, true).Length;
-                    byRule += Shopping(household, members, economy);
-                    residents += members;
-                }
-            ShoppingByRule = byRule;
-            Residents = residents;
-            ShopTakings = sales.CityTakingsPerDay();
-            OtherPerResident = residents > 0 && ShopTakings > byRule ? (ShopTakings - byRule) / residents : 0;
-        }
-
-        private double Shopping(Entity household, int members, EconomyParameterData economy)
-        {
-            var em = EntityManager;
-            int wealth = EconomyUtils.GetHouseholdTotalWealth(em.GetComponentData<Household>(household), em.GetBuffer<Game.Economy.Resources>(household, true));
-            return HouseholdBudget.Shopping(HouseholdBehaviorSystem.GetConsumptionMultiplier(economy.m_ResourceConsumptionMultiplier, wealth),
-                economy.m_ResourceConsumptionPerCitizen, members, HouseholdBehaviorSystem.kUpdatesPerDay);
-        }
-
-        // Everything a household spends in a day apart from rent and its home's bills.
-        public double Spending(Entity household, EconomyParameterData economy)
-        {
-            var em = EntityManager;
-            if (!em.HasBuffer<HouseholdCitizen>(household) || !em.HasBuffer<Game.Economy.Resources>(household)) return 0;
-            var citizens = em.GetBuffer<HouseholdCitizen>(household, true);
-            double school = 0;
-            for (int i = 0; i < citizens.Length; i++)
-                if (em.HasComponent<Game.Citizens.Student>(citizens[i].m_Citizen))
-                {
-                    int level = em.GetComponentData<Game.Citizens.Student>(citizens[i].m_Citizen).m_Level;
-                    if (level > 0 && level < feeSchool.Length) school += feeSchool[level];
-                }
-            int money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Game.Economy.Resources>(household, true));
-            return HouseholdBudget.Spending(Shopping(household, citizens.Length, economy), OtherPerResident * citizens.Length, school, money);
+            if (city == Entity.Null || !em.HasBuffer<ServiceFee>(city)) return;
+            var fees = em.GetBuffer<ServiceFee>(city, true);
+            feeElectricity = ServiceFeeSystem.GetFee(PlayerResource.Electricity, fees);
+            feeWater = ServiceFeeSystem.GetFee(PlayerResource.Water, fees);
+            feeGarbage = ServiceFeeSystem.GetFee(PlayerResource.Garbage, fees);
         }
 
         // What one household pays in a day for the home itself besides rent. For a

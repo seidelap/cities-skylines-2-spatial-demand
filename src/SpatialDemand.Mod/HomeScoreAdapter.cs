@@ -127,6 +127,11 @@ namespace SpatialDemand.Mod
             return new OptionQuality { Quality = quality, Service = service };
         }
 
+        // The game's wellbeing for what a household's income leaves each person in a
+        // day after its home is paid for. Call after Begin.
+        public double ConsumptionWellbeing(double sparePerPerson) =>
+            CitizenHappinessSystem.GetConsumptionHappiness((float)sparePerPerson, in happiness);
+
         // The varying part of the game's home score for a household of this make-up.
         public static double Score(OptionQuality option, int familySize, int children, int averageHappiness) =>
             option.Service + 10f * PropertyUtils.GetCachedApartmentQuality(System.Math.Max(1, familySize), children, averageHappiness, option.Quality);

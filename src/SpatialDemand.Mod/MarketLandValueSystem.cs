@@ -318,7 +318,7 @@ namespace SpatialDemand.Mod
             HousingProjection.View? homes = null;
             BusinessSiteMarket.View? premises = null;
             Dictionary<Entity, BusinessBook.CompanyRecord>? books = null;
-            costs.Refresh(frame, economy);
+            costs.Refresh(frame);
             var workers = GetComponentLookup<Worker>(true);
             var citizens = GetComponentLookup<Citizen>(true);
             var health = GetComponentLookup<HealthProblem>(true);
@@ -381,8 +381,8 @@ namespace SpatialDemand.Mod
                                 if (!CitizenUtils.IsHouseholdNeedSupport(members, ref citizens, ref students))
                                 {
                                     if (double.IsNaN(bills)) bills = costs.HomeBills(building, prefab, economy);
-                                    canPay = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates)
-                                             - costs.Spending(renter, economy) - bills;
+                                    // The game lets it stay while the rent is below its income; the home's bills come first.
+                                    canPay = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates) - bills;
                                 }
                                 if (use != 0) bid = null;
                             }
@@ -424,7 +424,9 @@ namespace SpatialDemand.Mod
             }
             Mod.Log.Info($"market-land-value check {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
                          $"one more unit priced for {priced} uses that fill their street; average pull on {weighed} streets with units {(weighed > 0 ? pullSum / weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
-                         $"residents spend {costs.ShoppingByRule:F0} a day in shops by the game's rule, shops took {costs.ShopTakings:F0}, other spending {costs.OtherPerResident:F0} a resident; " +
+                         (homes != null ? $"homes valued by the game's score plus wellbeing from spare income: the typical home among {homes.Residents} residents looked at " +
+                                          (homes.Typical.HasValue ? $"scores {homes.Typical.Value.Score:F0} and costs {homes.Typical.Value.Cost:F0} a day" : "is not known") +
+                                          $", no offer leaves less than {homes.Valuation.FloorPerPerson:F0} a person; " : "") +
                          $"average on built streets: market {(n2 > 0 ? marketSum / n2 : 0):F1}, game {(n2 > 0 ? gameSum / n2 : 0):F1}; " +
                          $"reasons {string.Join(", ", reasons.Select(r => r.Key + "=" + r.Value))}; {timer.Elapsed.TotalMilliseconds:F0} ms");
             foreach (var s in streets.Where(s => units.ContainsKey(s.Key)).OrderByDescending(s => units[s.Key].Total).Take(3))

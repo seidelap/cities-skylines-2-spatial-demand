@@ -87,10 +87,12 @@ namespace SpatialDemand.Mod
 
         private EntityQuery companies, buildings, households;
         private HouseholdCosts costs = null!;
+        private SalesMeterSystem sales = null!;
         private TaxSystem taxes = null!;
         // Each household's money and goods at the last census, to see how fast it piles up.
         private readonly Dictionary<Entity, int> wealthBefore = new Dictionary<Entity, int>();
         private uint censusFrame;
+        private bool settingsLogged;
         private SimulationSystem simulation = null!;
         private BusinessSiteMarket market = null!;
         private HousingProjection housing = null!;
@@ -114,6 +116,7 @@ namespace SpatialDemand.Mod
             housing = World.GetOrCreateSystemManaged<HousingProjection>();
             resourceSystem = World.GetOrCreateSystemManaged<ResourceSystem>();
             costs = World.GetOrCreateSystemManaged<HouseholdCosts>();
+            sales = World.GetOrCreateSystemManaged<SalesMeterSystem>();
             taxes = World.GetOrCreateSystemManaged<TaxSystem>();
             households = GetEntityQuery(new EntityQueryDesc
             {
@@ -139,6 +142,7 @@ namespace SpatialDemand.Mod
             base.OnGamePreload(purpose, mode);
             tracks.Clear(); placed.Clear(); judged.Clear(); forecast = null; lastReport = uint.MaxValue;
             wealthBefore.Clear();
+            settingsLogged = false;
         }
 
         // A company the mod placed, with the quote it was placed on.
@@ -279,12 +283,29 @@ namespace SpatialDemand.Mod
             EntityManager.CompleteAllTrackedJobs();
             var em = EntityManager;
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
-            costs.Refresh(frame, economy);
+            costs.Refresh(frame);
             var workers = GetComponentLookup<Worker>(true);
             var citizens = GetComponentLookup<Citizen>(true);
             var health = GetComponentLookup<HealthProblem>(true);
             var rates = taxes.GetTaxRates();
-            double income = 0, companyPay = 0, cityPay = 0, outsidePay = 0, rent = 0, bills = 0, spending = 0, held = 0, change = 0;
+            if (!settingsLogged)
+            {
+                settingsLogged = true;
+                var m = economy.m_ResourceConsumptionMultiplier;
+                double perUpdate = economy.m_ResourceConsumptionPerCitizen;
+                int updates = HouseholdBehaviorSystem.kUpdatesPerDay;
+                Mod.Log.Info($"prediction-check game settings: wages a day by job level {economy.m_Wage0}, {economy.m_Wage1}, {economy.m_Wage2}, {economy.m_Wage3}, {economy.m_Wage4}; " +
+                             $"commuters paid {economy.m_CommuterWageMultiplier:F2} of that; pension {economy.m_Pension}, unemployment benefit {economy.m_UnemploymentBenefit}, family allowance {economy.m_FamilyAllowance}; " +
+                             $"goods used per person per day: {updates} times {perUpdate:F2} times a factor from {m.x:F2} to {m.x + m.y:F2} that rises with wealth, " +
+                             $"so from {updates * perUpdate * HouseholdBehaviorSystem.GetConsumptionMultiplier(m, 0):F0} with nothing held to {updates * perUpdate * (m.x + m.y):F0} at 5000 held; " +
+                             $"tourists use {economy.m_TouristConsumptionMultiplier:F2} of that");
+            }
+            double income = 0, companyPay = 0, cityPay = 0, outsidePay = 0, rent = 0, bills = 0, used = 0, stock = 0, held = 0, change = 0, wellbeing = 0, floor = 0;
+            int short_ = 0;
+            double floorPerPerson = HouseholdBehaviorSystem.kUpdatesPerDay * (double)economy.m_ResourceConsumptionMultiplier.x * economy.m_ResourceConsumptionPerCitizen;
+            var happinessQuery = GetEntityQuery(ComponentType.ReadOnly<CitizenHappinessParameterData>());
+            bool curve = !happinessQuery.IsEmptyIgnoreFilter;
+            var happiness = curve ? happinessQuery.GetSingleton<CitizenHappinessParameterData>() : default;
             int count = 0, residents = 0, rich = 0, followed = 0, workersIn = 0;
             var wealths = new List<int>();
             var now = new Dictionary<Entity, int>();
@@ -296,7 +317,9 @@ namespace SpatialDemand.Mod
                     var members = em.GetBuffer<HouseholdCitizen>(household, true);
                     var renter = em.GetComponentData<PropertyRenter>(household);
                     count++; residents += members.Length;
-                    income += EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates);
+                    int earns = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates);
+                    income += earns;
+                    double owes = renter.m_Rent;
                     for (int i = 0; i < members.Length; i++)
                     {
                         var citizen = members[i].m_Citizen;
@@ -314,9 +337,15 @@ namespace SpatialDemand.Mod
                     {
                         if (!billsByBuilding.TryGetValue(home, out double b))
                             billsByBuilding[home] = b = costs.HomeBills(home, em.GetComponentData<PrefabRef>(home).m_Prefab, economy);
-                        bills += b;
+                        bills += b; owes += b;
                     }
-                    spending += costs.Spending(household, economy);
+                    // The game's own count of what the household uses in a day, in the money its goods cost.
+                    var data = em.GetComponentData<Household>(household);
+                    used += data.m_ConsumptionPerDay; stock += data.m_Resources;
+                    double spare = Math.Max(0, earns - owes) / Math.Max(1, members.Length);
+                    if (curve && earns > 0) wellbeing += Math.Min(40, Math.Max(-40, CitizenHappinessSystem.GetConsumptionHappiness((float)spare, in happiness)));
+                    floor += floorPerPerson * members.Length;
+                    if (earns - owes < floorPerPerson * members.Length) short_++;
                     int wealth = EconomyUtils.GetHouseholdTotalWealth(em.GetComponentData<Household>(household), em.GetBuffer<Game.Economy.Resources>(household, true));
                     held += wealth; wealths.Add(wealth); now[household] = wealth;
                     if (wealth >= 5000) rich++;
@@ -330,8 +359,10 @@ namespace SpatialDemand.Mod
             double allowances = Math.Max(0, income - companyPay - cityPay - outsidePay);
             Mod.Log.Info($"prediction-check households: {count} households, {residents} residents, {workersIn} in work; per day: income after tax {income:F0} " +
                          $"(wages before tax from company jobs {companyPay:F0}, city jobs {cityPay:F0}, jobs outside {outsidePay:F0}); " +
-                         $"shopping by the game's rule {costs.ShoppingByRule:F0}, shops took {costs.ShopTakings:F0}, all spending apart from rent and home bills {spending:F0}, " +
-                         $"rent {rent:F0}, home bills {bills:F0}; income left after those {income - spending - rent - bills:F0}; " +
+                         $"rent {rent:F0}, home bills {bills:F0}; income left after those {income - rent - bills:F0}, {(residents > 0 ? (income - rent - bills) / residents : 0):F0} a resident; " +
+                         $"goods used by the game's own count {used:F0} (stock of goods held {stock:F0}), shops took {sales.CityTakingsPerDay():F0}; " +
+                         $"the least the game has them use {floor:F0}, and {short_} households are left less than that after rent and bills; " +
+                         $"average wellbeing from spare income {(count > 0 ? wellbeing / count : 0):+0.0;-0.0;0.0} on the game's scale of -40 to 40; " +
                          $"money and goods held {held:F0} in all, middle household {wealths[wealths.Count / 2]}, " +
                          $"{rich} of {count} at or above 5000, where the game stops raising consumption with wealth" +
                          (followed > 0 ? $"; held changed by {change:F0} a day across {followed} households followed {days:F2} days" : ""));
@@ -545,7 +576,29 @@ namespace SpatialDemand.Mod
             }
             forecast = null;
             var view = housing.Build(economy);
-            if (view == null || view.Seekers.Count == 0 || view.Options.Count == 0) return;
+            if (view == null) return;
+            if (view.Seekers.Count > 0)
+            {
+                // What the households looking would offer, beside what residents pay.
+                var offers = housing.OffersForTypical(view);
+                var outcomes = view.Outcomes ?? HomeMarket.Settle(view.Seekers, view.Options, view.Score);
+                int have = 0, housedNow = 0, none = 0, supported = 0;
+                for (int h = 0; h < view.Seekers.Count; h++)
+                {
+                    if (view.Seekers[h].NeedsSupport) supported++;
+                    if (!double.IsNegativeInfinity(view.Seekers[h].CurrentScore)) have++;
+                    else if (outcomes[h].Housed) housedNow++;
+                    else none++;
+                }
+                Mod.Log.Info($"prediction-check home offers: {view.Seekers.Count} recent seekers: {have} have a home, {housedNow} more would take a free one, {none} would be left with none; {supported} are supported and offer nothing; " +
+                             $"{view.FreeNow} homes free, {view.UnderConstruction} being built; " +
+                             (view.Typical.HasValue
+                                 ? $"the typical home among {view.Residents} residents looked at scores {view.Typical.Value.Score:F0} and costs {view.Typical.Value.Cost:F0} a day with its bills; for one like it, bills aside, " +
+                                   (offers.Count > 0 ? $"{offers.Count} seekers would offer from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything")
+                                 : "no resident's home to compare with") +
+                             $"; no offer leaves less than {view.Valuation.FloorPerPerson:F0} a person");
+            }
+            if (view.Seekers.Count == 0 || view.Options.Count == 0) return;
             var taken = HomeMarket.Project(view.Seekers, view.Options, view.Score);
             forecast = new List<HomeForecast>();
             for (int o = 0; o < view.Options.Count; o++)
