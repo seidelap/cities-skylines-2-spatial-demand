@@ -62,7 +62,7 @@ namespace SpatialDemand.Mod
             seekers = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<PropertySeeker>(), ComponentType.ReadOnly<PrefabRef>() },
-                None = new[] { ComponentType.ReadOnly<StorageCompany>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Created>() },
+                None = new[] { ComponentType.ReadOnly<Game.Companies.StorageCompany>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Created>() },
             });
             premises = GetEntityQuery(new EntityQueryDesc
             {
