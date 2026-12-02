@@ -30,7 +30,7 @@ namespace SpatialDemand.Mod
             public double? FillPrice;
             public double FloorRent, Margin;
             // The rent the building has to fill at: the floor rent, or the street's rent
-            // as it stands where another use fills the street and holds its value.
+            // as it stands where tenants already on the street hold its value up.
             public double RentToCover;
             public bool HeldByOtherUse;
             public bool Build, Repeat;
@@ -80,22 +80,19 @@ namespace SpatialDemand.Mod
             cache.Clear(); recent.Clear(); cacheFrame = uint.MaxValue; sitesFrame = uint.MaxValue;
         }
 
-        private static SiteUse UseOf(string kind) =>
-            kind.StartsWith("residential") ? SiteUse.Residential : kind == "commercial" ? SiteUse.Commercial : kind == "office" ? SiteUse.Office : SiteUse.Industrial;
-
         private static readonly SiteUse[] Uses = { SiteUse.Residential, SiteUse.Commercial, SiteUse.Industrial, SiteUse.Office };
 
-        // While market land value is applied the strongest use sets a street's value,
-        // and a use that cannot pay it stands empty there. So a building of one use on
-        // a street that another use fills has to cover the street's rent as it stands.
+        // While market land value is applied a street's value is the balance of the pulls
+        // of every unit on it. A new building that stood empty would pull it down only
+        // by its share, so on a street that already has tenants it has to fill at the
+        // street's rent as it stands; on an empty street the value can fall to meet it.
         private void RentToCover(Judgement j, EconomyParameterData economy, uint frame)
         {
             j.RentToCover = j.FloorRent;
             if ((Mod.Settings?.MarketLandValue ?? CapabilityMode.Off) != CapabilityMode.Apply || j.Edge == Entity.Null) return;
             if (sitesFrame == uint.MaxValue || unchecked(frame - sitesFrame) >= 256) { siteRecords.Refresh(); sitesFrame = frame; }
-            var own = UseOf(j.Kind);
             foreach (var use in Uses)
-                if (use != own && siteRecords.Records.TryGetValue((j.Edge, use), out var there) && there.Units > 0 && there.Occupied >= there.Units)
+                if (siteRecords.Records.TryGetValue((j.Edge, use), out var there) && there.Occupied > 0)
                     j.HeldByOtherUse = true;
             if (j.HeldByOtherUse)
                 j.RentToCover = ConstructionGate.RentToCover(j.FloorRent,
@@ -237,7 +234,7 @@ namespace SpatialDemand.Mod
         public static string Describe(Judgement j) =>
             $"{j.Kind} prefab={GameReads.Id(j.Prefab)} units={j.Units} at ({j.Position.x:F0}, {j.Position.z:F0}) segment={j.Edge.Index}: " +
             $"fill price {(j.FillPrice.HasValue ? j.FillPrice.Value.ToString("F0") : "none")} vs " +
-            (j.HeldByOtherUse ? $"rent {j.RentToCover:F0} on a street another use fills (floor rent {j.FloorRent:F0}) " : $"floor rent {j.FloorRent:F0} ") +
+            (j.HeldByOtherUse ? $"rent {j.RentToCover:F0} on a street that has tenants (floor rent {j.FloorRent:F0}) " : $"floor rent {j.FloorRent:F0} ") +
             $"({j.Bidders} {(j.Kind.StartsWith("residential") ? "recent home seekers" : "companies seeking or types that could enter")}) -> {j.Reason}";
     }
 }

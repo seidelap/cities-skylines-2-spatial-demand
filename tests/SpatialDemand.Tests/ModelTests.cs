@@ -13,6 +13,54 @@ internal static class ModelTests
 
     public static void Run(Action<string, Action> test)
     {
+        test("each unit pulls its street by how far its rent is from what it could fetch", () =>
+        {
+            Assert.Equal(-1.0, MarketLandValue.UnitPull(false, 100, true, 900, 900));
+            Assert.Equal(0.5, MarketLandValue.UnitPull(true, 100, true, 150, 80));
+            Assert.Equal(1.0, MarketLandValue.UnitPull(true, 100, true, 5000, null));
+            // Beside an empty unit of its use nobody needs one more, so no pull up.
+            Assert.Equal(0.0, MarketLandValue.UnitPull(true, 100, false, 5000, 200));
+            Assert.Equal(-0.25, MarketLandValue.UnitPull(true, 100, false, 5000, 75));
+            Assert.Equal(-1.0, MarketLandValue.UnitPull(true, 100, true, 90, -400));
+            Assert.Equal(0.0, MarketLandValue.UnitPull(true, 100, true, 90, 100));
+        });
+
+        test("a street moves by the rent-weighted average pull of its units", () =>
+        {
+            var rules = new LandValueRules();
+            // Thirteen homes at rent 100 that would hold, one empty: a gentle fall, not a full step.
+            var (down, step, _) = MarketLandValue.StepByPull(100, -100, 1400, 0, rules);
+            Assert.Equal(LandValueStep.Down, step);
+            Assert.True(Math.Abs(down - (100 - 5.0 / 14)) < 1e-9, $"got {down}");
+            // One industrial tenant at rent 4000 short by half outweighs twenty homes at 100 pulling up in full.
+            Assert.Equal(LandValueStep.Hold, MarketLandValue.StepByPull(100, 20 * 100 - 0.5 * 4000, 20 * 100 + 4000, 0, rules).step);
+            Assert.Equal(LandValueStep.Up, MarketLandValue.StepByPull(100, 1400, 1400, 0, rules).step);
+            Assert.Equal(105.0, MarketLandValue.StepByPull(100, 1400, 1400, 0, rules).value);
+            Assert.Equal("units-under-construction", MarketLandValue.StepByPull(100, 1400, 1400, 3, rules).reason);
+            Assert.Equal(LandValueStep.Down, MarketLandValue.StepByPull(100, -1400, 1400, 3, rules).step);
+            Assert.Equal("no-units", MarketLandValue.StepByPull(100, 0, 0, 0, rules).reason);
+            Assert.Equal("balanced", MarketLandValue.StepByPull(100, 10, 1400, 0, rules).reason);
+            Assert.Equal("at-the-highest", MarketLandValue.StepByPull(300, 1400, 1400, 0, rules).reason);
+        });
+
+        test("a household's spending follows the game's consumption rate and a cushion", () =>
+        {
+            Assert.Equal(1.5 * 2 * 3 * 256, HouseholdBudget.Shopping(1.5, 2, 3, 256));
+            Assert.Equal(0.0, HouseholdBudget.Saving(5000));
+            Assert.Equal(1000.0 / 30, HouseholdBudget.Saving(0));
+            Assert.Equal(900 + 100 + 50 + 10.0, HouseholdBudget.Spending(900, 100, 50, 700));
+        });
+
+        test("a home's own bills come off what a household offers for it", () =>
+        {
+            var seekers = new[] { new HomeSeeker { Income = 1000, Spending = 300 } };
+            var price = HomeMarket.SingleUnitFillPrice(seekers, new[] { 0.0 }, h => 5, 9000, 150);
+            Assert.True(price.HasValue && Math.Abs(price.Value - 549.99) < 1e-6, $"got {price}");
+            var options = new[] { new HomeOption { Units = 1, Rent = 0 } };
+            var fill = HomeMarket.FillPrice(seekers, options, 0, (h, o) => 1, 5000, 150);
+            Assert.True(fill.HasValue && Math.Abs(fill.Value - 549.99) < 1e-6, $"got {fill}");
+        });
+
         test("the strongest use that fills a street sets its value", () =>
         {
             var homes = new UseOnStreet { Units = 10, Occupied = 10, RentPerUnit = 100, FillPriceForOneMore = 400 };

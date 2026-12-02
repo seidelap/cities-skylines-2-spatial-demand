@@ -114,6 +114,20 @@ namespace SpatialDemand.Mod
         public double? TakingsPerUnit(Entity shop) =>
             meters.TryGetValue(shop, out var m) && unchecked(m.Last - m.Since) >= Enough && m.MatchedUnits > 0 ? m.Takings / m.MatchedUnits : (double?)null;
 
+        // What all watched shops together take in a game day: units sold at the money
+        // each took per unit. Zero until some shop has been watched long enough.
+        public double CityTakingsPerDay()
+        {
+            double total = 0;
+            foreach (var m in meters.Values)
+            {
+                uint age = unchecked(m.Last - m.Since);
+                if (age < Enough || !(m.MatchedUnits > 0)) continue;
+                total += m.Sold * (m.Takings / m.MatchedUnits) * GameReads.FramesPerDay / age;
+            }
+            return total;
+        }
+
         // The shop's price factor averaged over the time it was watched.
         public double? AverageFactor(Entity shop) =>
             meters.TryGetValue(shop, out var m) && unchecked(m.Last - m.Since) >= Enough && m.Readings > 0 ? m.FactorSum / m.Readings : (double?)null;

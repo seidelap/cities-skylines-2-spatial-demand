@@ -26,6 +26,8 @@ namespace SpatialDemand.Core
 
     public sealed class LandValueRules
     {
+        // A street whose units pull less than this either way, on balance, holds.
+        public double Balance = 0.02;
         public double StepFraction = 0.05;
         public double MinimumStep = 0.5;
         public double Min = 0;
@@ -53,6 +55,44 @@ namespace SpatialDemand.Core
                 return (clamped, LandValueStep.Hold, "full-no-higher-bid");
             double up = Math.Min(rules.Max, clamped + size);
             return (up, up > clamped ? LandValueStep.Up : LandValueStep.Hold, "full-higher-bid");
+        }
+
+        // How one unit pulls on its street's land value, between -1 and 1.
+        //   - An empty unit pulls down in full: nobody took it at this rent.
+        //   - An occupied unit pulls up when someone outside would pay more for a unit
+        //     like it, by how much more, as a share of the rent. That only counts where
+        //     its use fills the street: nobody needs one more unit beside an empty one.
+        //   - An occupied unit pulls down when its own occupant cannot cover the rent,
+        //     by the shortfall as a share of the rent.
+        public static double UnitPull(bool occupied, double rent, bool useFillsStreet, double? outsideBid, double? occupantCanPay)
+        {
+            if (!occupied) return -1;
+            double scale = rent > 0 ? rent : 1;
+            if (useFillsStreet && outsideBid.HasValue && outsideBid.Value > rent)
+                return Math.Min(1, (outsideBid.Value - rent) / scale);
+            if (occupantCanPay.HasValue && occupantCanPay.Value < rent)
+                return Math.Max(-1, (occupantCanPay.Value - rent) / scale);
+            return 0;
+        }
+
+        // A street's land value moves by the average pull of the units on it, each
+        // weighted by the rent it stands for. One building can neither hold a street up
+        // nor drag it down, over- and under-priced units balance out, and empty units
+        // pull the value down in proportion to their share of the street.
+        public static (double value, LandValueStep step, string reason) StepByPull(double current, double weightedPull, double weight,
+            int underConstruction, LandValueRules rules)
+        {
+            double clamped = Math.Min(rules.Max, Math.Max(rules.Min, current));
+            if (!(weight > 0)) return (clamped, LandValueStep.Hold, underConstruction > 0 ? "units-under-construction" : "no-units");
+            double pull = Math.Max(-1, Math.Min(1, weightedPull / weight));
+            // More units are on their way: wait for them before raising the street.
+            if (underConstruction > 0 && pull > 0) return (clamped, LandValueStep.Hold, "units-under-construction");
+            if (Math.Abs(pull) < rules.Balance) return (clamped, LandValueStep.Hold, "balanced");
+            double size = Math.Max(rules.MinimumStep, Math.Abs(clamped) * rules.StepFraction) * pull;
+            double next = Math.Min(rules.Max, Math.Max(rules.Min, clamped + size));
+            if (next > clamped) return (next, LandValueStep.Up, "pulled-up");
+            if (next < clamped) return (next, LandValueStep.Down, "pulled-down");
+            return (clamped, LandValueStep.Hold, pull > 0 ? "at-the-highest" : "at-the-lowest");
         }
 
         // A street has one land value and every rent on it follows, so where several

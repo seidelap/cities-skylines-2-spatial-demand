@@ -17,10 +17,13 @@ namespace SpatialDemand.Mod
     // most there. Companies with no positive margin anywhere are left to the game.
     //
     // Where quotes follow the game's accounts, the margin is the money the company would
-    // really have left. A company with no site that leaves it any is then kept waiting,
-    // its own search off, while market land value is applied: premises that stay empty
-    // step their street's land value down, rents follow, and the company is placed once
-    // a site pays. The game creates no second company of a product while one waits.
+    // really have left. A company with no site that leaves it any is then turned away
+    // while market land value is applied: its own search is switched off before the
+    // game's search can place it at a loss. The game removes a company that has no
+    // premises and is not searching, and creates another of that product later while it
+    // still sees demand for it; that one is placed once rents have fallen far enough for
+    // a site to pay. A company the game does not remove is kept out of its search at
+    // every pass.
     //
     // It runs just before the game's own property search for each sector. Observe logs
     // the choice and later what the game chose. Apply submits the same rent request the
@@ -36,6 +39,10 @@ namespace SpatialDemand.Mod
         private SimulationSystem simulation = null!;
         private readonly Dictionary<Entity, Pending> pending = new Dictionary<Entity, Pending>();
         private long proposed, submitted, settled, recovered, agreed, differed, unplacedByGame, heldEver;
+        // Since the last summary: companies turned away by product, and the nearest any came to paying.
+        private readonly Dictionary<Game.Economy.Resource, int> turnedAway = new Dictionary<Game.Economy.Resource, int>();
+        private string nearest = "";
+        private double nearestLeft = double.NegativeInfinity;
         private uint lastSummary, lastNoneCommercial, lastNoneIndustrial;
         private bool industrialStopped;
 
@@ -56,7 +63,7 @@ namespace SpatialDemand.Mod
         // Nothing to undo: the game's own search takes over. Pending receipts are still
         // checked by Maintain.
         public override void Release() { ReleaseHeld("the capability left Apply"); }
-        protected override void ForgetCity() { pending.Clear(); market.Held.Clear(); }
+        protected override void ForgetCity() { pending.Clear(); market.Held.Clear(); turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity; }
 
         // Waiting only makes sense while rents can fall to meet the company.
         private static bool HoldWanted =>
@@ -68,14 +75,14 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             foreach (var company in market.Held.Keys)
                 if (em.Exists(company) && em.HasComponent<PropertySeeker>(company)) em.SetComponentEnabled<PropertySeeker>(company, true);
-            Mod.Log.Info($"business-sites handed {market.Held.Count} waiting companies back to the game's search: {why}");
+            Mod.Log.Info($"business-sites handed {market.Held.Count} companies it was keeping out of the game's search back to it: {why}");
             market.Held.Clear();
         }
 
         public override void Maintain()
         {
             if (market.Held.Count > 0 && !(Mode == CapabilityMode.Apply && HoldWanted))
-                ReleaseHeld("waiting needs business sites, quotes by the game's accounts and market land value all applied");
+                ReleaseHeld("turning away needs business sites, quotes by the game's accounts and market land value all applied");
             if (pending.Count == 0) return;
             var em = EntityManager;
             uint frame = simulation.frameIndex;
@@ -198,12 +205,17 @@ namespace SpatialDemand.Mod
                     if (market.Held.ContainsKey(seeker.Company)) continue;
                     market.Held[seeker.Company] = seeker;
                     heldEver++;
+                    var product = seeker.Process.m_Output.m_Resource;
+                    turnedAway.TryGetValue(product, out int times); turnedAway[product] = times + 1;
                     double best = double.NegativeInfinity; int at = -1;
                     for (int s = 0; s < view.Free.Count; s++) if (margins[c, s] > best) { best = margins[c, s]; at = s; }
-                    Mod.Log.Info($"business-sites holds {(commercial ? "shop" : "company")} {seeker.Process.m_Output.m_Resource} company={GameReads.Id(seeker.Company)}: " +
-                                 (at < 0 ? $"none of the {view.Free.Count} free premises suits it"
-                                         : $"at the best of {view.Free.Count} free premises, site={GameReads.Id(view.Free[at].Building)}, it would have {best:F0} left after rent {quotes[(c, at)].Quote.Rent:F0}") +
-                                 "; it waits for a site that pays");
+                    if (at >= 0 && best > nearestLeft)
+                    {
+                        nearestLeft = best;
+                        var q = quotes[(c, at)];
+                        nearest = $"{(commercial ? "shop" : "company")} {product} at site={GameReads.Id(view.Free[at].Building)} would have {best:F0} left " +
+                                  $"(revenue {q.Quote.Revenue:F0}, inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0}, upkeep {q.Quote.Upkeep:F0}, fees {q.Quote.Fees:F0}, tax {q.Quote.Tax:F0})";
+                    }
                 }
             }
             int none = seekers.Count - placements.Count;
@@ -227,7 +239,14 @@ namespace SpatialDemand.Mod
             uint frame = simulation.frameIndex;
             if (unchecked(frame - lastSummary) < 16384) return;
             lastSummary = frame;
-            Mod.Log.Info($"business-sites status mode={Mode}: proposed {proposed}, submitted {submitted}, settled {settled}, refused {recovered}, waiting for a site that pays {market.Held.Count} ({heldEver} held in all); " +
+            if (turnedAway.Count > 0)
+            {
+                Mod.Log.Info($"business-sites turned away {turnedAway.Values.Sum()} companies with no site that pays since the last summary: " +
+                             string.Join(", ", turnedAway.OrderByDescending(t => t.Value).Take(8).Select(t => $"{t.Key} {t.Value}")) +
+                             (nearest.Length > 0 ? $"; the nearest to paying: {nearest}" : "; none had premises that suit it free"));
+                turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity;
+            }
+            Mod.Log.Info($"business-sites status mode={Mode}: proposed {proposed}, submitted {submitted}, settled {settled}, refused {recovered}, kept out of the game's search now {market.Held.Count} ({heldEver} turned away in all); " +
                          $"observe comparison: game agreed {agreed}, game chose differently {differed}, game had not placed {unplacedByGame}; pending {pending.Count}");
         }
     }

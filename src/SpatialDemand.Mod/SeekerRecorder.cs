@@ -26,13 +26,14 @@ namespace SpatialDemand.Mod
             public Entity Household;
             public uint Frame;
             public int Income, Size, Children, Happiness;
-            // Money the household spent in shops over the last full day.
+            // What the household spends in a day apart from rent and its home's bills.
             public int Spending;
             public bool NeedsSupport;
             public Entity CurrentHome;
         }
 
         private EntityQuery seekers;
+        private HouseholdCosts costs = null!;
         private SimulationSystem simulation = null!;
         private TaxSystem taxes = null!;
         private readonly Dictionary<Entity, Seeker> recent = new Dictionary<Entity, Seeker>();
@@ -55,6 +56,7 @@ namespace SpatialDemand.Mod
             base.OnCreate();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             taxes = World.GetOrCreateSystemManaged<TaxSystem>();
+            costs = World.GetOrCreateSystemManaged<HouseholdCosts>();
             seekers = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<Household>(), ComponentType.ReadOnly<PropertySeeker>(), ComponentType.ReadOnly<HouseholdCitizen>() },
@@ -88,6 +90,7 @@ namespace SpatialDemand.Mod
                 var students = GetComponentLookup<Game.Citizens.Student>(true);
                 var rates = taxes.GetTaxRates();
                 uint frame = simulation.frameIndex;
+                costs.Refresh(frame, economy);
                 using var entities = seekers.ToEntityArray(Allocator.Temp);
                 foreach (var household in entities)
                 {
@@ -106,7 +109,7 @@ namespace SpatialDemand.Mod
                     {
                         Household = household, Frame = frame,
                         Income = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates),
-                        Spending = (int)System.Math.Min(int.MaxValue, em.GetComponentData<Household>(household).m_ShoppedValueLastDay),
+                        Spending = (int)System.Math.Min(int.MaxValue, costs.Spending(household, economy)),
                         NeedsSupport = CitizenUtils.IsHouseholdNeedSupport(members, ref citizens, ref students),
                         Size = members.Length, Children = children, Happiness = happy / members.Length,
                         CurrentHome = home,

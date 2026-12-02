@@ -28,6 +28,7 @@ namespace SpatialDemand.Mod
             public readonly List<Entity> Buildings = new List<Entity>();
             public readonly List<HomeScoreAdapter.OptionQuality> Qualities = new List<HomeScoreAdapter.OptionQuality>();
             public int FreeNow, UnderConstruction;
+            public EconomyParameterData Economy;
             public double MaxRent;
             public double[]? Outcomes;
             // Scores of the standing options, per household, computed once; the last
@@ -73,12 +74,14 @@ namespace SpatialDemand.Mod
         private const int MaxSeekers = 300, MaxOptions = 400;
         private EntityQuery homes;
         private HomeScoreAdapter adapter = null!;
+        private HouseholdCosts costs = null!;
         private SeekerRecorder recorder = null!;
 
         protected override void OnCreate()
         {
             base.OnCreate();
             adapter = World.GetOrCreateSystemManaged<HomeScoreAdapter>();
+            costs = World.GetOrCreateSystemManaged<HouseholdCosts>();
             recorder = World.GetOrCreateSystemManaged<SeekerRecorder>();
             homes = GetEntityQuery(new EntityQueryDesc
             {
@@ -96,7 +99,7 @@ namespace SpatialDemand.Mod
         {
             if (!adapter.Begin()) return null;
             var em = EntityManager;
-            var view = new View();
+            var view = new View { Economy = economy };
             using var entities = homes.ToEntityArray(Allocator.Temp);
             foreach (var building in entities)
             {
@@ -175,7 +178,8 @@ namespace SpatialDemand.Mod
             try
             {
                 view.PrepareProposal();
-                return HomeMarket.FillPrice(view.Seekers, view.Options, view.Options.Count - 1, view.ScoreWithProposal, Math.Max(maxRent, view.MaxRent));
+                return HomeMarket.FillPrice(view.Seekers, view.Options, view.Options.Count - 1, view.ScoreWithProposal, Math.Max(maxRent, view.MaxRent),
+                    costs.HomeBills(Entity.Null, prefab, view.Economy));
             }
             finally
             {
@@ -194,7 +198,7 @@ namespace SpatialDemand.Mod
             var outcomes = view.Outcomes;
             return HomeMarket.SingleUnitFillPrice(view.Seekers, outcomes,
                 h => HomeScoreAdapter.Score(quality, view.Households[h].Size, view.Households[h].Children, view.Households[h].Happiness),
-                Math.Max(1, view.MaxRent));
+                Math.Max(1, view.MaxRent), costs.HomeBills(like, em.GetComponentData<PrefabRef>(like).m_Prefab, view.Economy));
         }
     }
 }

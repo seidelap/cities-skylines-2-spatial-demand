@@ -247,6 +247,46 @@ game's accounts, and how market land value and the staffing projection work.
 - **Left as it is.** The local wage premium still climbs wherever jobs stay open and
   nobody nearby is out of work, and the game's job search does not react to it.
 
+### Built in 0.12
+
+No new setting. These change how market land value moves a street, what a household
+would offer for a home, and how an unprofitable company is kept from taking premises.
+
+- **A street moves by the average pull of its units.** Each unit pulls between -1 and
+  1, weighted by the rent it stands for, and the street's value moves by the step size
+  times the average. One building can neither hold a street up nor drag it down, and
+  over- and under-priced units balance out. This replaces 0.11's single deciding use.
+  - An empty unit pulls down in full.
+  - An occupied unit pulls up when someone outside would pay more for a unit like it,
+    by how much more as a share of the rent, and only where its use fills the street.
+  - An occupied unit pulls down when its own occupant cannot cover the rent, by the
+    shortfall as a share of the rent. For a company that is what it has left before
+    rent by the game's accounts; for a household, its income less its other costs.
+  - While more units are being built on the street it does not rise.
+- **What a household would offer for a home.** Its income less what it spends in a day
+  apart from rent, less the home's own bills:
+  - Shopping, by the game's own rule. A household's stock of goods is counted in the
+    money it paid and runs down at a rate set by its wealth and size, so what it
+    spends in shops in a day is that rate whatever the shops near it charge.
+  - Other spending in shops, which the game pays for separately (meals out and the
+    like): what the city's shops take beyond that rule, shared per resident.
+  - School fees, and a thirtieth a day of what it lacks of the 1,000 the game wants a
+    household to have after rent before it shops.
+  - The home's bills: its share of the building's upkeep and of city fees.
+  - A household only offers for a home that scores better than the one it has and
+    than any other it could get, as before. A household the game supports does not.
+- **Buildings on a street with tenants.** A proposed building there has to fill at
+  the street's rent as it stands, since standing empty it would pull the street down
+  only by its share. On a street with no tenants the test is still the floor rent.
+- **Turning away.** The game removes a company that has no premises and is not
+  searching, so a company with no site that pays is turned away, not kept waiting; the
+  game creates another later while it still sees demand. The log counts them by
+  product in each summary and shows the one that came nearest to paying.
+- **Left out of a household's costs:** fares, parking and doctor's fees.
+- **The game's own yardstick.** The game treats rent between 30% and 70% of income as
+  the ideal band: a household outside it looks for another home up to four times as
+  often. In the test city home rents were 1% to 7% of income.
+
 ## Downstream effects of each thing the mod writes
 
 ### Rent request

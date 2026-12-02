@@ -11,15 +11,16 @@ namespace SpatialDemand.Core
         public double Income;
         public double CurrentScore = double.NegativeInfinity;
         public bool NeedsSupport;
-        // What the household spent in shops over the last day.
+        // Everything the household spends in a day apart from rent and its home's own
+        // bills: shopping at the rate the game has it consume, other spending, school
+        // fees, and what it sets aside to build a cushion.
         public double Spending;
 
-        // The most rent the household would offer for a home: what its income leaves
-        // after a day's shopping. The game lets it rent anything below its whole
-        // income, but a rent set by that leaves nothing to live on, and a street's rent
-        // would climb until its households could not shop. A supported household can
-        // take a home at any rent and pays with money it does not have, so it does not
-        // bid a rent up.
+        // The most rent the household would offer for a home, before that home's own
+        // bills: what its income leaves after its other spending. The game lets it
+        // rent anything below its whole income, but a rent set by that leaves nothing
+        // to live on. A supported household can take a home at any rent and pays with
+        // money it does not have, so it does not bid a rent up.
         public double Bid => NeedsSupport ? 0 : Math.Max(0, Income - Math.Max(0, Spending));
     }
 
@@ -43,7 +44,12 @@ namespace SpatialDemand.Core
         // The same, with one option being priced: a household takes that one only at a
         // rent within its bid, where the others follow the game's rule.
         public static int[] Project(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOption> options,
-            Func<int, int, double> score, int priced)
+            Func<int, int, double> score, int priced) => Project(seekers, options, score, priced, 0);
+
+        // unitBills: what a household in the priced home pays for the home itself each
+        // day besides rent (its share of upkeep and city fees), which comes off its bid.
+        public static int[] Project(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOption> options,
+            Func<int, int, double> score, int priced, double unitBills)
         {
             var taken = new int[options.Count];
             for (int h = 0; h < seekers.Count; h++)
@@ -54,7 +60,7 @@ namespace SpatialDemand.Core
                 for (int o = 0; o < options.Count; o++)
                 {
                     if (taken[o] >= options[o].Units) continue;
-                    bool within = o == priced && !seeker.NeedsSupport ? options[o].Rent < seeker.Bid : Affordable(seeker, options[o].Rent);
+                    bool within = o == priced && !seeker.NeedsSupport ? options[o].Rent < seeker.Bid - unitBills : Affordable(seeker, options[o].Rent);
                     if (!within) continue;
                     double s = score(h, o);
                     if (s > bestScore) { bestScore = s; best = o; }
@@ -92,13 +98,16 @@ namespace SpatialDemand.Core
         // for it, given that it must beat what that household gets anyway. Knock-on
         // moves are ignored, which is fair for a single home.
         public static double? SingleUnitFillPrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<double> outcomes,
-            Func<int, double> scoreOfUnit, double maxRent)
+            Func<int, double> scoreOfUnit, double maxRent) => SingleUnitFillPrice(seekers, outcomes, scoreOfUnit, maxRent, 0);
+
+        public static double? SingleUnitFillPrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<double> outcomes,
+            Func<int, double> scoreOfUnit, double maxRent, double unitBills)
         {
             double? best = null;
             for (int h = 0; h < seekers.Count; h++)
             {
                 if (seekers[h].NeedsSupport || !(scoreOfUnit(h) > outcomes[h])) continue;
-                double rent = Math.Min(maxRent, seekers[h].Bid - 0.01);
+                double rent = Math.Min(maxRent, seekers[h].Bid - unitBills - 0.01);
                 if (rent > 0 && (best == null || rent > best)) best = rent;
             }
             return best;
@@ -109,7 +118,10 @@ namespace SpatialDemand.Core
         // not fill even at no rent. Supported households can pay any rent, so the
         // answer is capped at maxRent.
         public static double? FillPrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOption> options,
-            int proposal, Func<int, int, double> score, double maxRent)
+            int proposal, Func<int, int, double> score, double maxRent) => FillPrice(seekers, options, proposal, score, maxRent, 0);
+
+        public static double? FillPrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOption> options,
+            int proposal, Func<int, int, double> score, double maxRent, double unitBills)
         {
             var proposed = options[proposal];
             if (proposed.Units <= 0) return null;
@@ -119,12 +131,12 @@ namespace SpatialDemand.Core
                 bool Fills(double rent)
                 {
                     proposed.Rent = rent;
-                    return Project(seekers, options, score, proposal)[proposal] >= proposed.Units;
+                    return Project(seekers, options, score, proposal, unitBills)[proposal] >= proposed.Units;
                 }
                 // Rent must be within a household's bid, so the candidates sit just under each.
                 var rents = new List<double> { 0, maxRent };
                 foreach (var s in seekers)
-                    if (!s.NeedsSupport && s.Bid > 0) rents.Add(Math.Min(maxRent, Math.Max(0, s.Bid - 0.01)));
+                    if (!s.NeedsSupport && s.Bid - unitBills > 0) rents.Add(Math.Min(maxRent, Math.Max(0, s.Bid - unitBills - 0.01)));
                 var candidates = rents.Distinct().OrderBy(r => r).ToList();
                 if (!Fills(candidates[0])) return null;
                 int lo = 0, hi = candidates.Count - 1;
