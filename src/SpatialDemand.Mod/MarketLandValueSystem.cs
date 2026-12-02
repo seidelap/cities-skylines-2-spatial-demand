@@ -42,7 +42,8 @@ namespace SpatialDemand.Mod
             public Colossal.Mathematics.Bezier4x3 Line;
         }
 
-        // A new segment whose middle lies this close to a segment that has just gone is
+        // A new segment whose middle lies this close to where a street lay before it went
+        // or changed shape is
         // a piece or a replacement of it.
         private const float SameStreetMetres = 8f;
 
@@ -138,6 +139,16 @@ namespace SpatialDemand.Mod
             var positions = new Dictionary<Entity, float3>();
             for (int i = 0; i < all.Length; i++) positions[all[i]] = MathUtilsMid(curves[i]);
             var gone = streets.Where(s => !positions.ContainsKey(s.Key)).ToList();
+            // Where streets lay at the last pass, for those that have gone or changed
+            // shape since. The game splits a road by shortening its segment to one piece
+            // and making a new segment for the other, which lies along the old line.
+            var former = new List<(Street street, Colossal.Mathematics.Bezier4x3 line)>();
+            foreach (var g in gone) former.Add((g.Value, g.Value.Line));
+            for (int i = 0; i < all.Length; i++)
+                if (streets.TryGetValue(all[i], out var before) &&
+                    (math.distancesq(before.Line.a, curves[i].m_Bezier.a) > 1f || math.distancesq(before.Line.d, curves[i].m_Bezier.d) > 1f))
+                    former.Add((before, before.Line));
+            int reshaped = former.Count - gone.Count;
             int kept = 0, inherited = 0, averaged = 0;
             double keptSum = 0;
             for (int i = 0; i < all.Length; i++)
@@ -148,10 +159,10 @@ namespace SpatialDemand.Mod
                 if (seeded)
                 {
                     float nearest = SameStreetMetres;
-                    foreach (var g in gone)
+                    foreach (var f in former)
                     {
-                        float d = Colossal.Mathematics.MathUtils.Distance(g.Value.Line.xz, here.xz, out _);
-                        if (d < nearest) { nearest = d; parent = g.Value; }
+                        float d = Colossal.Mathematics.MathUtils.Distance(f.line.xz, here.xz, out _);
+                        if (d < nearest) { nearest = d; parent = f.street; }
                     }
                 }
                 double start = MarketLandValue.StartFor(!seeded, values[i].m_LandValue, parent?.Value,
@@ -164,7 +175,7 @@ namespace SpatialDemand.Mod
             if (!seeded)
                 Mod.Log.Info($"market-land-value first sight of this city: {kept} segments keep their own values, average {(kept > 0 ? keptSum / kept : 0):F2}");
             else if (inherited + averaged > 0)
-                Mod.Log.Info($"market-land-value new segments: {inherited} kept the value of the street they replaced, {averaged} started at their neighbours' average; {gone.Count} segments gone");
+                Mod.Log.Info($"market-land-value new segments: {inherited} kept the value of the street they were part of, {averaged} started at their neighbours' average; {gone.Count} segments gone, {reshaped} reshaped");
             seeded = true;
 
             if (apply) TakeOwnership(all);
