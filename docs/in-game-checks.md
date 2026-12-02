@@ -106,14 +106,45 @@ Fixed during the session:
   now leaves homes to the game until 20 seekers have been recorded.
 - A re-proposed lot is judged once and reused for 2,048 frames, and logged once.
 
-Not yet checked in the game: switching a capability from Apply to Off mid-game (the
-same release code ran on unload, and an Apply save reloaded cleanly with everything
-Off), the minimum-seeker and repeat-lot fixes under a stream of proposals (no empty
-zoned lots were left in the second Apply run), and an Observe comparison of the mod's
-business choice with the game's. Clicking through the remote desktop is unreliable
+Not yet checked in the game: the minimum-seeker and repeat-lot fixes under a stream of
+proposals (no empty zoned lots were left in the later Apply runs), and an Observe
+comparison of the mod's business choice with the game's. Switching off mid-game was
+checked with 0.8.0 (below). Clicking through the remote desktop is unreliable
 (a click often lands where the pointer was before), which made dropdowns, saving and
 road building impractical; settings were changed by editing the settings file between
 launches.
+
+## Version 0.8.0 — the three later capabilities
+
+What exists: site-led company entry, outside trade prices with depth, and local wages,
+each Off / Observe / Apply, added to everything in 0.7.0.
+
+Results, 2 December 2026, game 1.6.4f1, on the Pittston autosave (population about 150,
+no utilities). Entry was set to act after 0.05 days empty and wages to check 16 times a
+day, so effects show within minutes.
+
+- **Build:** 0 warnings and 0 errors after one fix (an `EntityManager.CreateEntity`
+  overload the toolchain could not resolve); 66 of 66 core tests passed.
+- **Observe** (the 0.7.0 capabilities on Apply alongside):
+  - Company entry: the one empty premise called for a Petrochemicals shop (advantage
+    47 over its kind's usual margin), with the game's citywide demand for
+    Petrochemicals at 0.
+  - Trade prices: the city is a net importer of Timber (net −36,454 and growing), so
+    Timber would drift up toward 1.19 times its base price, 0.5 % per log interval.
+  - Local wages: 32 workplaces, 6 to 7 adults out of work; every premium would step
+    up (2 % to 4 %).
+- **Apply:**
+  - Company entry created the Petrochemicals shop in that premise; the rent request
+    went through and the company moved in (created 1, settled 1, refused 0).
+  - Trade prices wrote Timber's price: 1.005, 1.010, 1.015 times base at successive
+    logs, heading to 1.23.
+  - Local wages paid real money each check: 181, 458, 728, 738 to 128–158 workers
+    (2,936 in all over five checks); premiums ranged from −8 % to +10 % and fell at
+    workplaces with people out of work nearby.
+- **Apply to Off mid-game** (through the options screen): trade prices restored all 32
+  product prices, and market land value handed its segments and the lot-ranking
+  weights back to the game.
+- **Unload:** every capability released on exit; no errors from the mod.
 
 ## For every capability that is added
 

@@ -195,6 +195,9 @@ No Harmony patches, no disabled game systems and no mod-created companies are ne
 
 ## Later capabilities
 
+Built in version 0.8.0; see the module map for how each was done and where it differs
+from the outline below.
+
 Three more places where the game uses one citywide formula. Each would be a separate
 capability under the rule above: its own switch, vanilla when off, and no dependence
 on the others being applied. None is needed for the build order above.

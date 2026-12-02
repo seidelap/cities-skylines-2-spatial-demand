@@ -19,8 +19,10 @@ from the source snapshot in [references](references.md), not the current game.
   the site records diagnostic. The game's company figures need interpreting before
   step 3 relies on them. See [in-game checks](in-game-checks.md).
 - **Steps 3 to 7 (version 0.7.0) are built and checked in the game in Observe and
-  Apply,** including a business placement and its receipt. Switching off mid-game is
-  not yet checked. Business sites are judged by their advantage over what the
+  Apply,** including a business placement and its receipt, and switching off mid-game.
+- **The three later capabilities (version 0.8.0) are built and checked in the game in
+  Observe and Apply:** site-led company entry, outside trade prices with depth, and
+  local wages. Business sites are judged by their advantage over what the
   same type makes where its kind is now, because the game's statistics show whole
   sectors losing money in a young city.
 
@@ -106,15 +108,20 @@ Each capability is self-contained, as set out in the proposal. In module terms:
   state.
 - **Each capability faults alone.** A fault turns that one Off; the others continue.
 
-### Later capabilities
+### Later capabilities (built in 0.8.0)
 
-Each would add modules of its own and touch nothing above.
+Each has modules of its own and touches nothing above.
 
-| Capability | New modules | Writes | Main downstream effect |
+| Capability | Modules | Writes | Main downstream effect |
 |---|---|---|---|
-| Site-led company entry | A company entry system; the company creation code from version 0.5 shows how | New company entities | The game's company spawner counts seeking companies per product, so the two must not double up |
-| Outside trade prices with depth | A trade price system and saved volume per product | Prices seen at outside connections | Changes import and export profit for every trading company |
-| Local wages | A wage system and saved pay per workplace | The wage each system reads | Eight game systems read pay; all must see the same figure |
+| Site-led company entry | `CompanyEntrySystem`; entry choice in the core | New company entities, created the way the game's spawner creates them, and a rent request | The game's spawner skips a product while a company of it is still seeking, so the two do not double up |
+| Outside trade prices with depth | `TradePriceSystem`; price targets and drift in the core | Each tradable product's price, from the game's running net trade per product | Every price in the game is anchored to that one figure, so all systems see the same price; prices are prefab data, rebuilt when a save loads |
+| Local wages | `LocalWageSystem`; premium steps in the core | Money from each company to its workers' households, as a premium on the citywide wage | The game reads the citywide wage inside compiled jobs (pay, household income, wage bills, graduation), which a mod cannot safely change, so those figures and the game's job search still see the citywide wage |
+
+What changed from the plan: trade depth moves the product's price rather than the
+charge at outside connections, because exports are paid at the product's price and
+never read that charge; and local wages are a premium paid on top, not a change to the
+wage the game reads, for the reason in the table.
 
 ## Downstream effects of each thing the mod writes
 
