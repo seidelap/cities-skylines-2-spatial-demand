@@ -550,6 +550,49 @@ namespace SpatialDemand.Mod
 
         // The move-in projection's pick of which free homes get taken, against where
         // households then moved in.
+        // The same offers with no minimum consumption held back, for reading only: what
+        // seekers would pay for the typical home, and for one more home like each of
+        // the occupied buildings, beside the rent paid there. Nothing is changed.
+        private void WithoutMinimum(HousingProjection.View view)
+        {
+            var em = EntityManager;
+            double floor = view.Valuation.FloorPerPerson;
+            view.Valuation.FloorPerPerson = 0;
+            try
+            {
+                var offers = housing.OffersForTypical(view);
+                var prices = new List<double>();
+                var rents = new List<double>();
+                var ratios = new List<double>();
+                int looked = 0, above = 0, none = 0;
+                using (var all = households.ToEntityArray(Allocator.Temp))
+                {
+                    var seen = new HashSet<Entity>();
+                    foreach (var household in all)
+                    {
+                        if (looked >= 60) break;
+                        var renter = em.GetComponentData<PropertyRenter>(household);
+                        var home = renter.m_Property;
+                        if (home == Entity.Null || !em.HasComponent<ResidentialProperty>(home) || !em.HasComponent<Building>(home) || !seen.Add(home)) continue;
+                        looked++;
+                        var price = housing.OneMoreFillPrice(view, home);
+                        if (!price.HasValue) { none++; continue; }
+                        prices.Add(price.Value); rents.Add(renter.m_Rent);
+                        if (renter.m_Rent > 0) ratios.Add(price.Value / renter.m_Rent);
+                        if (price.Value > renter.m_Rent) above++;
+                    }
+                }
+                prices.Sort(); rents.Sort(); ratios.Sort();
+                Mod.Log.Info("prediction-check home offers without the minimum (for reading only): " +
+                             (offers.Count > 0 ? $"{offers.Count} seekers would pay for the typical home, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything for the typical home") +
+                             $"; for one more home like each of {looked} occupied buildings: " +
+                             (prices.Count > 0 ? $"an offer for {prices.Count}, middle rent offered {prices[prices.Count / 2]:F0} against {rents[rents.Count / 2]:F0} paid there, {above} above the rent paid" +
+                                                 (ratios.Count > 0 ? $", middle offer {ratios[ratios.Count / 2]:F2} times the rent" : "") : "no offer for any") +
+                             $", {none} with no offer");
+            }
+            finally { view.Valuation.FloorPerPerson = floor; }
+        }
+
         private void Homes(uint frame, EconomyParameterData economy)
         {
             var em = EntityManager;
@@ -597,6 +640,7 @@ namespace SpatialDemand.Mod
                                    (offers.Count > 0 ? $"{offers.Count} seekers would pay, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything")
                                  : "no resident's home to compare with") +
                              $"; no offer leaves less than {view.Valuation.FloorPerPerson:F0} a person");
+                WithoutMinimum(view);
             }
             if (view.Seekers.Count == 0 || view.Options.Count == 0) return;
             var taken = HomeMarket.Project(view.Seekers, view.Options, view.Score);
