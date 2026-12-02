@@ -136,7 +136,13 @@ namespace SpatialDemand.Mod
                 {
                     j.Units = homesHere;
                     homes ??= housing.Build(economy);
-                    if (homes == null) j.Reason = "score-inputs-not-ready";
+                    if (homes == null) { j.Reason = "score-inputs-not-ready"; j.Build = true; }
+                    else if (homes.Seekers.Count == 0)
+                    {
+                        // Just after loading nothing has been recorded yet; with no evidence
+                        // either way, the game decides.
+                        j.Reason = "no-seekers-recorded-yet"; j.Build = true;
+                    }
                     else
                     {
                         j.Bidders = homes.Seekers.Count;
