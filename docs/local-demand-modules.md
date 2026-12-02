@@ -202,6 +202,46 @@ wage the game reads, for the reason in the table.
   the game's efficiency penalty for missing staff; tax on a shop is taken on units
   served, where the game taxes the service its staff produce.
 
+### Built in 0.11
+
+No new setting. These change what existing capabilities do while quotes follow the
+game's accounts, and how market land value and the staffing projection work.
+
+- **Profit, not peers.** With quotes that follow the game's accounts, business sites
+  and company entry go by the money a business would have left after rent. A site is
+  taken only if that is above zero, and the best site is the one that leaves most.
+  Without those quotes the old measure stands: the advantage over what the kind
+  usually has left, because the game's statistics alone cannot say what is profitable.
+- **Waiting for a site that pays.** A company the game created that has no such site
+  is kept waiting, its own search off, as long as business sites, quotes by the game's
+  accounts and market land value are all applied. Premises that stay empty step their
+  street's land value down, rents follow, and the company is placed once a site pays.
+  The game creates no second company of a product while one waits. If any of the
+  three settings leaves Apply, waiting companies go back to the game's search.
+- **Rent bids.** A business's bid for premises is what it would have left before rent,
+  less what it could keep at its best other site.
+- **One street, several uses.** A street has one land value and every rent on it
+  follows. Homes and business premises on the same street are now each priced, and the
+  street steps up only when every use on it would pay more. It still steps down when
+  any unit on it stays empty.
+- **Household bids.** The game lets a household rent anything below its whole income,
+  and its home score does not weigh rent at all, so "what would this home fetch" came
+  out as the income of the richest household that wanted it. A household's bid is now
+  its income less what it spent in shops over the last day, and a household the game
+  supports does not bid. The projection of who takes which home still follows the
+  game's own rule.
+- **Staffing by source.** A job seeker in the game ranks workplaces by route cost plus
+  a penalty for how full they are, so workplaces end up about equally full at each
+  level. The projection keeps that equal share and counts into the supply: newcomers,
+  as many as the city's free homes can take; people working below their education,
+  whom the game lets look for a better job only while more than 100 such jobs are
+  free; and commuters for the top three levels. Nobody in the game changes to a job
+  of the same level because it is nearer.
+- **The mod's own wage premium** is counted as a cost in the quote while local wages
+  are applied.
+- **Left as it is.** The local wage premium still climbs wherever jobs stay open and
+  nobody nearby is out of work, and the game's job search does not react to it.
+
 ## Downstream effects of each thing the mod writes
 
 ### Rent request
