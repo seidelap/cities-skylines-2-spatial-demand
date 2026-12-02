@@ -27,14 +27,16 @@ namespace SpatialDemand.Mod
             public float X, Z;
             public Resource Output;
             public bool Commercial;
-            public double Customers, Income, InputCost, Wages;
+            public double Customers, Income, InputCost, Wages, Rent;
         }
 
         public struct Profile
         {
-            public double Income, InputCost, Wages;
+            public double Income, InputCost, Wages, Rent;
             public int Count;
             public string Source;
+            // What companies of this kind make where they are now, by the game's figures.
+            public double TypicalMargin => Income - InputCost - Wages - Rent;
         }
 
         private struct Transport { public float X, Z, PerUnit; }
@@ -94,6 +96,7 @@ namespace SpatialDemand.Mod
                     record.Income = s.m_Income;
                     record.InputCost = s.m_CostBuyResource;
                     record.Wages = s.m_WagePaid;
+                    record.Rent = s.m_RentPaid;
                     Accumulate(prefabSums, prefab, record);
                     Accumulate(outputSums, (record.Output, commercial), record);
                     Accumulate(sectorSums, commercial, record);
@@ -124,14 +127,14 @@ namespace SpatialDemand.Mod
         private static void Accumulate<TKey>(Dictionary<TKey, Profile> sums, TKey key, CompanyRecord r)
         {
             sums.TryGetValue(key, out var p);
-            p.Income += r.Income; p.InputCost += r.InputCost; p.Wages += r.Wages; p.Count++;
+            p.Income += r.Income; p.InputCost += r.InputCost; p.Wages += r.Wages; p.Rent += r.Rent; p.Count++;
             sums[key] = p;
         }
 
         private static Profile Average(Profile sum, string source) => new Profile
         {
             Income = sum.Income / Math.Max(1, sum.Count), InputCost = sum.InputCost / Math.Max(1, sum.Count),
-            Wages = sum.Wages / Math.Max(1, sum.Count), Count = sum.Count, Source = source,
+            Wages = sum.Wages / Math.Max(1, sum.Count), Rent = sum.Rent / Math.Max(1, sum.Count), Count = sum.Count, Source = source,
         };
 
         // What a business type usually earns and spends per day, from companies of the
@@ -164,11 +167,18 @@ namespace SpatialDemand.Mod
             return weight > 0 ? sum / weight : 0;
         }
 
+        // A quote, and how it compares with what the type makes where its kind is now.
+        // The game's statistics can show whole sectors losing money (a young city pays
+        // wages above the estimated income), so absolute margins cannot decide where a
+        // company goes; what the site adds over its kind's usual outcome can.
         public struct Explained
         {
             public SiteQuote Quote;
             public double ExpectedCustomers;
             public string ProfileSource;
+            public double TypicalMargin;
+            public double Advantage => Quote.Margin - TypicalMargin;
+            public double GrossAdvantage => Quote.Gross - TypicalMargin;
         }
 
         // A business type's quote at a site. Households near the site and shop space under
@@ -215,6 +225,7 @@ namespace SpatialDemand.Mod
                 Quote = new SiteQuote { Revenue = revenue, InputCost = profile.InputCost * factor, Wages = profile.Wages, Rent = rent },
                 ExpectedCustomers = expected,
                 ProfileSource = profile.Source,
+                TypicalMargin = profile.TypicalMargin,
             };
             return true;
         }

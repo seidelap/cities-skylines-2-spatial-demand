@@ -146,8 +146,9 @@ namespace SpatialDemand.Mod
         public bool TryQuote(View view, Seeker seeker, float x, float z, double rent, out BusinessBook.Explained quote) =>
             book.TryQuote(seeker.Prefab, seeker.Process, seeker.Commercial, x, z, rent, view.Radius, view.Sites, out quote);
 
-        // The best margin a seeker could get at premises free now or being built, other
-        // than the one excluded. Negative infinity if none fits.
+        // The best advantage over its kind's usual margin that a seeker could get at
+        // premises free now or being built, other than the one excluded. Negative
+        // infinity if none fits.
         public double BestOtherMargin(View view, Seeker seeker, Entity exclude)
         {
             if (exclude == Entity.Null && view.BestOther.TryGetValue(seeker, out var known)) return known;
@@ -156,21 +157,21 @@ namespace SpatialDemand.Mod
                 foreach (var site in list)
                 {
                     if (site.Building == exclude || !Allows(site.Property, seeker)) continue;
-                    if (TryQuote(view, seeker, site.X, site.Z, site.Rent, out var q)) best = Math.Max(best, q.Quote.Margin);
+                    if (TryQuote(view, seeker, site.X, site.Z, site.Rent, out var q)) best = Math.Max(best, q.Advantage);
                 }
             if (exclude == Entity.Null) view.BestOther[seeker] = best;
             return best;
         }
 
         // The highest rent at which some seeking company would take premises of this kind
-        // at this position. Null if none would.
+        // at this position and do better than its kind does now. Null if none would.
         public double? FillPrice(View view, BuildingPropertyData property, float x, float z, Entity exclude, out int bidders)
         {
             var bids = new List<(double, double)>();
             foreach (var seeker in view.Seekers)
             {
                 if (!Allows(property, seeker) || !TryQuote(view, seeker, x, z, 0, out var q)) continue;
-                bids.Add((q.Quote.Gross, BestOtherMargin(view, seeker, exclude)));
+                bids.Add((q.GrossAdvantage, BestOtherMargin(view, seeker, exclude)));
             }
             bidders = bids.Count;
             return SiteMatching.FillPrice(bids);

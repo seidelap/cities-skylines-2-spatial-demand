@@ -29,7 +29,7 @@ namespace SpatialDemand.Mod
         private SimulationSystem simulation = null!;
         private readonly Dictionary<Entity, Pending> pending = new Dictionary<Entity, Pending>();
         private long proposed, submitted, settled, recovered, agreed, differed, unplacedByGame;
-        private uint lastSummary;
+        private uint lastSummary, lastNoneCommercial, lastNoneIndustrial;
 
         protected override string CapabilityName => "business-sites";
         protected override CapabilityMode RequestedMode => Mod.Settings?.BusinessSites ?? CapabilityMode.Off;
@@ -114,7 +114,7 @@ namespace SpatialDemand.Mod
                     var site = view.Free[s];
                     if (!BusinessSiteMarket.Allows(site.Property, seekers[c])) continue;
                     if (!market.TryQuote(view, seekers[c], site.X, site.Z, site.Rent, out var q)) continue;
-                    margins[c, s] = q.Quote.Margin;
+                    margins[c, s] = q.Advantage;
                     quotes[(c, s)] = q;
                 }
             int cap = Math.Max(1, Mod.Settings?.BusinessPlacementsPerPass ?? 4);
@@ -127,7 +127,7 @@ namespace SpatialDemand.Mod
                 proposed++;
                 Mod.Log.Info($"business-sites {(apply ? "place" : "would place")} {(commercial ? "shop" : "company")} " +
                              $"{seeker.Process.m_Output.m_Resource} company={GameReads.Id(seeker.Company)} at site={GameReads.Id(site.Building)} " +
-                             $"margin={q.Quote.Margin:F0} (revenue {q.Quote.Revenue:F0}" +
+                             $"advantage={q.Advantage:F0} over its kind's usual margin {q.TypicalMargin:F0} (here: revenue {q.Quote.Revenue:F0}" +
                              (double.IsNaN(q.ExpectedCustomers) ? "" : $" from {q.ExpectedCustomers:F1} expected customers") +
                              $", inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0}; profile {q.ProfileSource})");
                 if (apply)
@@ -141,8 +141,18 @@ namespace SpatialDemand.Mod
                 pending[seeker.Company] = new Pending { Site = site.Building, Frame = frame, Applied = apply, Margin = p.Margin };
             }
             int none = seekers.Count - placements.Count;
-            if (none > 0 && placements.Count < cap)
-                Mod.Log.Info($"business-sites {none} {(commercial ? "shop" : "company")} seeker(s) with no positive-margin site among {view.Free.Count} free premises; left to the game");
+            if (none > 0 && placements.Count < cap && unchecked(frame - (commercial ? lastNoneCommercial : lastNoneIndustrial)) >= 4096)
+            {
+                if (commercial) lastNoneCommercial = frame; else lastNoneIndustrial = frame;
+                double best = double.NegativeInfinity; string detail = "no compatible premises";
+                foreach (var kv in quotes)
+                    if (kv.Value.Advantage > best)
+                    {
+                        best = kv.Value.Advantage; var q = kv.Value;
+                        detail = $"best: {seekers[kv.Key.Item1].Process.m_Output.m_Resource} advantage {q.Advantage:F0} (margin {q.Quote.Margin:F0} vs usual {q.TypicalMargin:F0}; revenue {q.Quote.Revenue:F0}, inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0})";
+                    }
+                Mod.Log.Info($"business-sites {none} {(commercial ? "shop" : "company")} seeker(s) with no site better than their kind's usual among {view.Free.Count} free premises; left to the game; {detail}");
+            }
             Summary();
         }
 
