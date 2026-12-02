@@ -8,8 +8,9 @@ namespace SpatialDemand.Core
     {
         // The game stops a household shopping when it has less than this after rent.
         public const double ShoppingCushion = 1000;
-        // Days a household is given to build that cushion up from what it has.
-        public const double CushionDays = 30;
+        // Days a household is given to build that cushion up from what it has. A game
+        // day stands for a month, so this is a year.
+        public const double CushionDays = 12;
 
         // Shopping. A household holds a stock of goods counted in the money it paid for
         // them, and the game runs that stock down a fixed number of times a day at a

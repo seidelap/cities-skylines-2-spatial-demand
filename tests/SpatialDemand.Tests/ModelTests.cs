@@ -47,8 +47,8 @@ internal static class ModelTests
         {
             Assert.Equal(1.5 * 2 * 3 * 256, HouseholdBudget.Shopping(1.5, 2, 3, 256));
             Assert.Equal(0.0, HouseholdBudget.Saving(5000));
-            Assert.Equal(1000.0 / 30, HouseholdBudget.Saving(0));
-            Assert.Equal(900 + 100 + 50 + 10.0, HouseholdBudget.Spending(900, 100, 50, 700));
+            Assert.Equal(1000.0 / 12, HouseholdBudget.Saving(0));
+            Assert.Equal(900 + 100 + 50 + 25.0, HouseholdBudget.Spending(900, 100, 50, 700));
         });
 
         test("a home's own bills come off what a household offers for it", () =>

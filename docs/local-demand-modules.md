@@ -270,8 +270,9 @@ would offer for a home, and how an unprofitable company is kept from taking prem
     spends in shops in a day is that rate whatever the shops near it charge.
   - Other spending in shops, which the game pays for separately (meals out and the
     like): what the city's shops take beyond that rule, shared per resident.
-  - School fees, and a thirtieth a day of what it lacks of the 1,000 the game wants a
-    household to have after rent before it shops.
+  - School fees, and a twelfth a day of what it lacks of the 1,000 the game wants a
+    household to have after rent before it shops. A game day stands for a month, so
+    that is a year to build the cushion.
   - The home's bills: its share of the building's upkeep and of city fees.
   - A household only offers for a home that scores better than the one it has and
     than any other it could get, as before. A household the game supports does not.
