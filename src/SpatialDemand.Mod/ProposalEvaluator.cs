@@ -29,7 +29,7 @@ namespace SpatialDemand.Mod
             public int Units, Bidders;
             public double? FillPrice;
             public double FloorRent, Margin;
-            public bool Build;
+            public bool Build, Repeat;
             public string Reason = "";
         }
 
@@ -37,8 +37,14 @@ namespace SpatialDemand.Mod
         private SimulationSystem simulation = null!;
         private HousingProjection housing = null!;
         private BusinessSiteMarket business = null!;
+        private const int MinimumSeekers = 20;
+        private const uint RememberFrames = 2048;
         private readonly Dictionary<Entity, Judgement> cache = new Dictionary<Entity, Judgement>();
         private uint cacheFrame = uint.MaxValue;
+        // The game re-proposes a rejected top-ranked lot every 16 frames; the same building
+        // on the same lot is judged once and the answer reused for a while.
+        private readonly Dictionary<(int, int, Entity), (uint frame, Judgement j)> recent = new Dictionary<(int, int, Entity), (uint, Judgement)>();
+        public long Reused { get; private set; }
 
         protected override void OnCreate()
         {
@@ -111,7 +117,13 @@ namespace SpatialDemand.Mod
         {
             var em = EntityManager;
             uint frame = simulation.frameIndex;
-            if (frame != cacheFrame) { cache.Clear(); cacheFrame = frame; }
+            if (frame != cacheFrame)
+            {
+                cache.Clear(); cacheFrame = frame;
+                if (recent.Count > 512)
+                    foreach (var old in new List<(int, int, Entity)>(recent.Keys))
+                        if (unchecked(frame - recent[old].frame) >= RememberFrames) recent.Remove(old);
+            }
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
             double floor = FloorLandValue();
             HousingProjection.View? homes = null;
@@ -124,6 +136,20 @@ namespace SpatialDemand.Mod
                 var d = em.GetComponentData<CreationDefinition>(root);
                 var position = em.GetComponentData<ObjectDefinition>(root).m_Position;
                 var prefab = d.m_Prefab;
+                var key = ((int)math.round(position.x), (int)math.round(position.z), prefab);
+                if (recent.TryGetValue(key, out var seen) && unchecked(frame - seen.frame) < RememberFrames)
+                {
+                    var again = new Judgement
+                    {
+                        Definition = root, Prefab = prefab, Edge = seen.j.Edge, Position = position, Kind = seen.j.Kind, Units = seen.j.Units,
+                        Bidders = seen.j.Bidders, FillPrice = seen.j.FillPrice, FloorRent = seen.j.FloorRent, Margin = seen.j.Margin,
+                        Build = seen.j.Build, Reason = seen.j.Reason, Repeat = true,
+                    };
+                    Reused++;
+                    cache[root] = again;
+                    result.Add(again);
+                    continue;
+                }
                 var property = em.GetComponentData<BuildingPropertyData>(prefab);
                 var edge = GameReads.NearestEdge(em, edges, position, out float t);
                 var j = new Judgement
@@ -137,11 +163,12 @@ namespace SpatialDemand.Mod
                     j.Units = homesHere;
                     homes ??= housing.Build(economy);
                     if (homes == null) { j.Reason = "score-inputs-not-ready"; j.Build = true; }
-                    else if (homes.Seekers.Count == 0)
+                    else if (homes.Seekers.Count < MinimumSeekers)
                     {
-                        // Just after loading nothing has been recorded yet; with no evidence
-                        // either way, the game decides.
-                        j.Reason = "no-seekers-recorded-yet"; j.Build = true;
+                        // Just after loading too few seekers have been recorded to judge;
+                        // with too little evidence either way, the game decides.
+                        j.Bidders = homes.Seekers.Count;
+                        j.Reason = "too-few-seekers-recorded"; j.Build = true;
                     }
                     else
                     {
@@ -161,6 +188,7 @@ namespace SpatialDemand.Mod
                     j.Build = build; j.Margin = margin; j.Reason = reason;
                 }
                 cache[root] = j;
+                recent[key] = (frame, j);
                 result.Add(j);
             }
             return result;

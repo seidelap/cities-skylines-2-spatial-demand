@@ -74,7 +74,9 @@ namespace SpatialDemand.Mod
                 judged++;
                 reasons.TryGetValue(j.Reason, out int n); reasons[j.Reason] = n + 1;
                 if (j.Build) built++; else { rejected++; rejectedNow.Add(j.Definition); }
-                Mod.Log.Info($"construction {(apply ? (j.Build ? "build" : "reject") : (j.Build ? "would build" : "would reject"))}{(forced ? " (past the demand bars)" : "")}: {ProposalEvaluator.Describe(j)}");
+                // A lot the game proposes again soon after is decided the same way, quietly.
+                if (!j.Repeat || j.Build)
+                    Mod.Log.Info($"construction {(apply ? (j.Build ? "build" : "reject") : (j.Build ? "would build" : "would reject"))}{(forced ? " (past the demand bars)" : "")}{(j.Repeat ? " (same lot again)" : "")}: {ProposalEvaluator.Describe(j)}");
             }
             // Proposals beyond the judging limit are not judged; under Apply they wait.
             var unjudged = roots.Where(r => judgements.All(j => j.Definition != r)).ToList();
@@ -104,7 +106,7 @@ namespace SpatialDemand.Mod
             uint frame = simulation.frameIndex;
             if (unchecked(frame - lastSummary) < 16384) return;
             lastSummary = frame;
-            Mod.Log.Info($"construction status mode={Mode}, past-the-bars={BypassWanted}: judged {judged}, build {built}, reject {rejected}; " +
+            Mod.Log.Info($"construction status mode={Mode}, past-the-bars={BypassWanted}: judged {judged} ({evaluator.Reused} repeats of a recent lot), build {built}, reject {rejected}; " +
                          $"reasons {string.Join(", ", reasons.Select(r => r.Key + "=" + r.Value))}");
         }
     }
