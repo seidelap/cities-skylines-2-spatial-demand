@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Game;
+using Game.Agents;
 using Game.Buildings;
 using Game.Citizens;
 using Game.Common;
