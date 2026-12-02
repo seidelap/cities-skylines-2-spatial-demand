@@ -3,12 +3,17 @@ using Colossal.Logging;
 using Game;
 using Game.Modding;
 using Game.SceneFlow;
+using Game.Simulation;
+using Game.UI.InGame;
+using Unity.Entities;
 
 namespace SpatialDemand.Mod
 {
     // Entry point. Each capability is a CapabilitySystem registered here with its own
-    // mode setting. Shared read-only services are created on demand by the
-    // capabilities that use them and are not scheduled.
+    // mode setting, all Off by default. Shared read-only services (site records, the
+    // business book and site market, the home score adapter, the housing projection, the
+    // proposal evaluator) are created on demand and not scheduled, except the seeker
+    // recorder, which must read households just before the game's home search.
     public sealed class Mod : IMod
     {
         internal static readonly ILog Log = LogManager.GetLogger("SpatialDemand").SetShowsErrorsInUI(false);
@@ -20,14 +25,33 @@ namespace SpatialDemand.Mod
             Settings.RegisterInOptionsUI();
             GameManager.instance.localizationManager.AddSource("en-US", new Locale(Settings));
             AssetDatabase.global.LoadSettings("SpatialDemand", Settings, new Settings(this));
-            // Capability: site records diagnostic (Off / Observe).
+
+            // Shared service that has to watch the game: recent home seekers.
+            updateSystem.UpdateBefore<SeekerRecorder, HouseholdFindPropertySystem>(SystemUpdatePhase.GameSimulation);
+            // Capability: business type by site, just before each sector's own search.
+            updateSystem.UpdateBefore<BusinessSitesSystem, CommercialFindPropertySystem>(SystemUpdatePhase.GameSimulation);
+            updateSystem.UpdateBefore<BusinessSitesIndustrialPass, IndustrialFindPropertySystem>(SystemUpdatePhase.GameSimulation);
+            // Capability: market land value, beside the game's land value update.
+            updateSystem.UpdateBefore<MarketLandValueSystem, LandValueSystem>(SystemUpdatePhase.GameSimulation);
+            // Capability: construction by fill price, plus the pair that bypasses the bars.
+            updateSystem.UpdateBefore<ConstructionBypassSystem, ZoneSpawnSystem>(SystemUpdatePhase.GameSimulation);
+            updateSystem.UpdateAfter<ConstructionBypassRestoreSystem, ZoneSpawnSystem>(SystemUpdatePhase.GameSimulation);
+            updateSystem.UpdateBefore<ConstructionGateSystem, Game.Tools.GenerateObjectsSystem>(SystemUpdatePhase.Modification1);
+            // Capability: demand display. Its watcher judges proposals before the gate can remove any.
+            updateSystem.UpdateBefore<DemandDisplayWatcher, ConstructionGateSystem>(SystemUpdatePhase.Modification1);
+            updateSystem.UpdateAfter<DemandDisplaySystem, CityInfoUISystem>(SystemUpdatePhase.UIUpdate);
+            // Diagnostic: site records (Off / Observe).
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
-            Log.Info($"Spatial Demand 0.6.1: local demand rewrite, step 2. Capabilities: site records diagnostic ({Settings.SiteRecords}). Nothing writes to the game.");
+
+            var s = Settings;
+            Log.Info($"Spatial Demand 0.7.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+                     $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, site records {s.SiteRecords}.");
         }
 
         public void OnDispose()
         {
             CapabilitySystem.ShutdownAll();
+            World.DefaultGameObjectInjectionWorld?.GetExistingSystemManaged<ConstructionBypassSystem>()?.Restore();
             Settings?.UnregisterInOptionsUI();
             Settings = null;
         }

@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Game;
+using Game.Buildings;
+using Game.Common;
+using Game.Net;
+using Game.Prefabs;
+using Game.Simulation;
+using Game.Tools;
+using SpatialDemand.Core;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnderConstruction = Game.Objects.UnderConstruction;
+
+namespace SpatialDemand.Mod
+{
+    // Marks a street segment whose land value the market capability owns. It is not
+    // saved: the value itself lives in the game's own LandValue component, which is.
+    public struct MarketOwnedLandValue : IComponentData { }
+
+    // Capability: market land value. One value per street segment, stepped about once a
+    // game day: down while units there sit empty, up while the street is full and one
+    // more unit would fill at a higher rent. A street with buildings under construction
+    // does not step up until they fill. New streets start at their neighbours' average.
+    //
+    // Observe keeps the values in a shadow copy and logs them beside the game's. Apply
+    // writes them to the game, takes those segments out of the game's land value update
+    // (by giving its segment update a query that skips them), and switches the lot
+    // ranking weights so contested streets rank first. Release hands the segments and the
+    // weights back to the game.
+    public partial class MarketLandValueSystem : CapabilitySystem
+    {
+        private sealed class Street
+        {
+            public double Value;
+            public int EmptyDays;
+            public uint LastStep;
+        }
+
+        private EntityQuery edges, ownedEdges, buildings, preferences;
+        private SimulationSystem simulation = null!;
+        private LandValueSystem landValueSystem = null!;
+        private HousingProjection housing = null!;
+        private BusinessSiteMarket business = null!;
+        private SeekerRecorder recorder = null!;
+        private readonly Dictionary<Entity, Street> streets = new Dictionary<Entity, Street>();
+        private bool seeded;
+        private FieldInfo? edgeGroupField;
+        private EntityQuery originalEdgeGroup;
+        private bool swapped;
+        private ZonePreferenceData? originalWeights;
+        private uint lastDaily = uint.MaxValue;
+
+        protected override string CapabilityName => "market-land-value";
+        protected override CapabilityMode RequestedMode => Mod.Settings?.MarketLandValue ?? CapabilityMode.Off;
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => 4096;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+            landValueSystem = World.GetOrCreateSystemManaged<LandValueSystem>();
+            housing = World.GetOrCreateSystemManaged<HousingProjection>();
+            business = World.GetOrCreateSystemManaged<BusinessSiteMarket>();
+            recorder = World.GetOrCreateSystemManaged<SeekerRecorder>();
+            edges = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<LandValue>(), ComponentType.ReadOnly<Curve>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
+            ownedEdges = GetEntityQuery(ComponentType.ReadOnly<MarketOwnedLandValue>());
+            buildings = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Renter>() },
+                Any = new[]
+                {
+                    ComponentType.ReadOnly<ResidentialProperty>(), ComponentType.ReadOnly<CommercialProperty>(),
+                    ComponentType.ReadOnly<IndustrialProperty>(), ComponentType.ReadOnly<OfficeProperty>(),
+                },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Abandoned>(), ComponentType.ReadOnly<Condemned>() },
+            });
+            preferences = GetEntityQuery(ComponentType.ReadWrite<ZonePreferenceData>());
+            edgeGroupField = typeof(LandValueSystem).GetField("m_EdgeGroup", BindingFlags.Instance | BindingFlags.NonPublic);
+            RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()));
+        }
+
+        public override void Maintain() { }
+
+        public override void Release()
+        {
+            if (swapped && edgeGroupField != null)
+            {
+                edgeGroupField.SetValue(landValueSystem, originalEdgeGroup);
+                swapped = false;
+            }
+            EntityManager.CompleteAllTrackedJobs();
+            if (!ownedEdges.IsEmptyIgnoreFilter) EntityManager.RemoveComponent<MarketOwnedLandValue>(ownedEdges);
+            if (originalWeights != null && !preferences.IsEmptyIgnoreFilter)
+            {
+                preferences.SetSingleton(originalWeights.Value);
+                Mod.Log.Info("market-land-value released: segments and lot-ranking weights handed back to the game");
+            }
+            originalWeights = null;
+        }
+
+        public override void Run(bool apply)
+        {
+            EntityManager.CompleteAllTrackedJobs();
+            var em = EntityManager;
+            uint frame = simulation.frameIndex;
+            using var all = edges.ToEntityArray(Allocator.Temp);
+            using var values = edges.ToComponentDataArray<LandValue>(Allocator.Temp);
+            using var curves = edges.ToComponentDataArray<Curve>(Allocator.Temp);
+            // First sight: every existing street keeps its value. Later arrivals are new
+            // streets and start at the average of their neighbours.
+            var positions = new Dictionary<Entity, float3>();
+            for (int i = 0; i < all.Length; i++) positions[all[i]] = MathUtilsMid(curves[i]);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (streets.ContainsKey(all[i])) continue;
+                double start = values[i].m_LandValue;
+                if (seeded)
+                {
+                    var here = positions[all[i]];
+                    start = MarketLandValue.Start(streets.Where(s => positions.TryGetValue(s.Key, out var p) && math.distance(p.xz, here.xz) < 300)
+                        .Select(s => s.Value.Value), values[i].m_LandValue);
+                }
+                streets[all[i]] = new Street { Value = start, LastStep = frame };
+            }
+            seeded = true;
+            foreach (var gone in streets.Keys.Where(e => !positions.ContainsKey(e)).ToList()) streets.Remove(gone);
+
+            if (apply) TakeOwnership(all);
+            bool daily = lastDaily == uint.MaxValue || unchecked(frame - lastDaily) >= GameReads.FramesPerDay;
+            if (daily)
+            {
+                lastDaily = frame;
+                Daily(apply, frame);
+            }
+            if (apply)
+            {
+                // Keep the game's value equal to the market's, in case anything else wrote it.
+                foreach (var s in streets)
+                    if (em.Exists(s.Key) && em.HasComponent<LandValue>(s.Key))
+                    {
+                        var lv = em.GetComponentData<LandValue>(s.Key);
+                        if (Math.Abs(lv.m_LandValue - s.Value.Value) > 0.01) { lv.m_LandValue = (float)s.Value.Value; em.SetComponentData(s.Key, lv); }
+                    }
+                ApplyWeights();
+            }
+        }
+
+        private static float3 MathUtilsMid(Curve curve) => Colossal.Mathematics.MathUtils.Position(curve.m_Bezier, 0.5f);
+
+        private void TakeOwnership(NativeArray<Entity> all)
+        {
+            var em = EntityManager;
+            if (!swapped && edgeGroupField != null)
+            {
+                originalEdgeGroup = (EntityQuery)edgeGroupField.GetValue(landValueSystem);
+                var skipping = em.CreateEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadWrite<LandValue>(), ComponentType.ReadOnly<Curve>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<MarketOwnedLandValue>() },
+                });
+                edgeGroupField.SetValue(landValueSystem, skipping);
+                swapped = true;
+                Mod.Log.Info("market-land-value applied: the game's segment update now skips segments the market owns");
+            }
+            else if (edgeGroupField == null)
+                throw new InvalidOperationException("LandValueSystem.m_EdgeGroup not found in this game version; cannot take segments out of the game's update");
+            var add = new List<Entity>();
+            foreach (var e in all) if (!em.HasComponent<MarketOwnedLandValue>(e)) add.Add(e);
+            if (add.Count > 0)
+            {
+                using var array = new NativeArray<Entity>(add.ToArray(), Allocator.Temp);
+                em.AddComponent<MarketOwnedLandValue>(array);
+            }
+        }
+
+        private void ApplyWeights()
+        {
+            if (preferences.IsEmptyIgnoreFilter) return;
+            var current = preferences.GetSingleton<ZonePreferenceData>();
+            if (originalWeights == null) originalWeights = current;
+            float w = Mod.Settings?.RankingWeight ?? 1f;
+            var wanted = originalWeights.Value;
+            wanted.m_ResidentialSignificanceLandValue = Math.Abs(originalWeights.Value.m_ResidentialSignificanceLandValue) * w;
+            wanted.m_IndustrialSignificanceLandValue = Math.Abs(originalWeights.Value.m_IndustrialSignificanceLandValue) * w;
+            wanted.m_CommercialSignificanceLandValue = 0f;
+            if (current.m_ResidentialSignificanceLandValue != wanted.m_ResidentialSignificanceLandValue ||
+                current.m_IndustrialSignificanceLandValue != wanted.m_IndustrialSignificanceLandValue ||
+                current.m_CommercialSignificanceLandValue != wanted.m_CommercialSignificanceLandValue)
+            {
+                preferences.SetSingleton(wanted);
+                Mod.Log.Info($"market-land-value lot-ranking weights set: residential {wanted.m_ResidentialSignificanceLandValue:F2}, industrial {wanted.m_IndustrialSignificanceLandValue:F2}, commercial 0 (were {originalWeights.Value.m_ResidentialSignificanceLandValue:F2}, {originalWeights.Value.m_IndustrialSignificanceLandValue:F2}, {originalWeights.Value.m_CommercialSignificanceLandValue:F2})");
+            }
+        }
+
+        private void Daily(bool apply, uint frame)
+        {
+            var em = EntityManager;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
+            var rules = new LandValueRules
+            {
+                StepFraction = (Mod.Settings?.LandValueStepPercent ?? 5) / 100.0,
+                Max = Mod.Settings?.LandValueMax ?? 300,
+            };
+            // What stands on each street, and one building to stand for it.
+            var units = new Dictionary<Entity, (int units, int occupied, int building, Entity like, bool homes)>();
+            using (var list = buildings.ToEntityArray(Allocator.Temp))
+                foreach (var b in list)
+                {
+                    var edge = em.GetComponentData<Building>(b).m_RoadEdge;
+                    if (edge == Entity.Null) continue;
+                    var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
+                    bool uc = em.HasComponent<UnderConstruction>(b);
+                    if (uc) { var next = em.GetComponentData<UnderConstruction>(b).m_NewPrefab; if (next != Entity.Null) prefab = next; }
+                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                    int n = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties();
+                    int taken = uc ? 0 : em.GetBuffer<Renter>(b, true).Length;
+                    units.TryGetValue(edge, out var u);
+                    if (uc) u.building += n; else { u.units += n; u.occupied += Math.Min(n, taken); if (u.like == Entity.Null) { u.like = b; u.homes = em.HasComponent<ResidentialProperty>(b); } }
+                    units[edge] = u;
+                }
+            HousingProjection.View? homes = null;
+            BusinessSiteMarket.View? premises = null;
+            int up = 0, down = 0, held = 0, priced = 0;
+            var reasons = new Dictionary<string, int>();
+            foreach (var entry in streets)
+            {
+                var street = entry.Value;
+                units.TryGetValue(entry.Key, out var u);
+                street.EmptyDays = u.occupied < u.units ? street.EmptyDays + 1 : 0;
+                var state = new StreetState { Units = u.units, Occupied = u.occupied, UnderConstruction = u.building, EmptyDays = street.EmptyDays };
+                if (u.units > 0 && u.occupied >= u.units && u.building == 0 && u.like != Entity.Null)
+                {
+                    var likePrefab = em.GetComponentData<PrefabRef>(u.like).m_Prefab;
+                    state.RentPerUnit = GameReads.RentPerUnit(em, likePrefab, (float)street.Value, economy);
+                    if (u.homes)
+                    {
+                        homes ??= housing.Build(economy);
+                        if (homes != null) state.FillPriceForOneMore = housing.OneMoreFillPrice(homes, u.like);
+                    }
+                    else
+                    {
+                        premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+                        var pos = em.GetComponentData<Game.Objects.Transform>(u.like).m_Position;
+                        state.FillPriceForOneMore = business.FillPrice(premises, em.GetComponentData<BuildingPropertyData>(likePrefab), pos.x, pos.z, Entity.Null, out _);
+                    }
+                    priced++;
+                }
+                var (value, step, reason) = MarketLandValue.Step(street.Value, state, rules);
+                reasons.TryGetValue(reason, out int count); reasons[reason] = count + 1;
+                if (step == LandValueStep.Up) up++; else if (step == LandValueStep.Down) down++; else held++;
+                street.Value = value;
+                street.LastStep = frame;
+            }
+            // Beside the game's own value, for the log.
+            double gameSum = 0, marketSum = 0; int n2 = 0;
+            foreach (var s in streets)
+            {
+                if (!units.ContainsKey(s.Key)) continue;
+                gameSum += GameReads.LandValueOf(em, s.Key); marketSum += s.Value.Value; n2++;
+            }
+            Mod.Log.Info($"market-land-value daily {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
+                         $"one-more-unit priced on {priced} full streets; seekers {recorder.Count}; " +
+                         $"average on built streets: market {(n2 > 0 ? marketSum / n2 : 0):F1}, game {(n2 > 0 ? gameSum / n2 : 0):F1}; " +
+                         $"reasons {string.Join(", ", reasons.Select(r => r.Key + "=" + r.Value))}; {timer.Elapsed.TotalMilliseconds:F0} ms");
+            foreach (var s in streets.Where(s => units.ContainsKey(s.Key)).OrderByDescending(s => units[s.Key].units).Take(3))
+            {
+                var u = units[s.Key];
+                Mod.Log.Info($"  segment {s.Key.Index}: units {u.units}, occupied {u.occupied}, building {u.building}, empty days {s.Value.EmptyDays}; market {s.Value.Value:F1}, game {GameReads.LandValueOf(em, s.Key):F1}");
+            }
+        }
+    }
+}

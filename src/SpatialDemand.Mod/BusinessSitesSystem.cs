@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Game;
+using Game.Agents;
+using Game.Buildings;
+using Game.Prefabs;
+using Game.Simulation;
+using SpatialDemand.Core;
+using Unity.Entities;
+
+namespace SpatialDemand.Mod
+{
+    // Capability: business type by site. For companies looking for premises, find the
+    // best positive-margin site, where margin is sales near the site less delivered
+    // inputs, wages and the site's rent. A site ends up with whichever seeking type earns
+    // most there. Companies with no positive margin anywhere are left to the game.
+    //
+    // It runs just before the game's own property search for each sector. Observe logs
+    // the choice and later what the game chose. Apply submits the same rent request the
+    // game's search submits and turns that company's search off; Maintain checks the
+    // receipt and turns the search back on if the request was refused.
+    public partial class BusinessSitesSystem : CapabilitySystem
+    {
+        private struct Pending { public Entity Site; public uint Frame; public bool Applied; public double Margin; }
+
+        private BusinessSiteMarket market = null!;
+        private PropertyProcessingSystem processing = null!;
+        private SimulationSystem simulation = null!;
+        private readonly Dictionary<Entity, Pending> pending = new Dictionary<Entity, Pending>();
+        private long proposed, submitted, settled, recovered, agreed, differed, unplacedByGame;
+        private uint lastSummary;
+
+        protected override string CapabilityName => "business-sites";
+        protected override CapabilityMode RequestedMode => Mod.Settings?.BusinessSites ?? CapabilityMode.Off;
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => 16;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            market = World.GetOrCreateSystemManaged<BusinessSiteMarket>();
+            processing = World.GetOrCreateSystemManaged<PropertyProcessingSystem>();
+            simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+            RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()));
+        }
+
+        // Nothing to undo: the game's own search takes over. Pending receipts are still
+        // checked by Maintain.
+        public override void Release() { }
+
+        public override void Maintain()
+        {
+            if (pending.Count == 0) return;
+            var em = EntityManager;
+            uint frame = simulation.frameIndex;
+            foreach (var entry in pending.ToList())
+            {
+                var company = entry.Key;
+                var p = entry.Value;
+                if (frame == p.Frame) continue;
+                bool exists = em.Exists(company);
+                var property = exists && em.HasComponent<PropertyRenter>(company) ? em.GetComponentData<PropertyRenter>(company).m_Property : Entity.Null;
+                if (p.Applied)
+                {
+                    if (property == p.Site) { settled++; pending.Remove(company); continue; }
+                    if (exists && property == Entity.Null && em.HasComponent<PropertySeeker>(company) && unchecked(frame - p.Frame) >= 16)
+                    {
+                        // Refused or lost: hand the company back to the game's search.
+                        em.SetComponentEnabled<PropertySeeker>(company, true);
+                        recovered++;
+                        Mod.Log.Info($"business-sites receipt company={GameReads.Id(company)} site={GameReads.Id(p.Site)} result=refused, search handed back to the game");
+                        pending.Remove(company);
+                    }
+                    else if (!exists || unchecked(frame - p.Frame) > 4096) pending.Remove(company);
+                    continue;
+                }
+                // Observe: compare with where the game put the company.
+                if (property != Entity.Null)
+                {
+                    if (property == p.Site) agreed++; else differed++;
+                    pending.Remove(company);
+                }
+                else if (!exists || unchecked(frame - p.Frame) > 16384) { unplacedByGame++; pending.Remove(company); }
+            }
+        }
+
+        public override void Run(bool apply) => Pass(apply, commercial: true);
+
+        // Called by the industrial pass system, just before the game's industrial search.
+        internal void RunIndustrialPass()
+        {
+            if (Mode == CapabilityMode.Off) return;
+            try { Pass(Mode == CapabilityMode.Apply, commercial: false); }
+            catch (Exception error) { Mod.Log.Error(error, "business-sites industrial pass failed; the game's search places these companies"); }
+        }
+
+        private void Pass(bool apply, bool commercial)
+        {
+            if (!market.HasSeekers) { Summary(); return; }
+            EntityManager.CompleteAllTrackedJobs();
+            var em = EntityManager;
+            var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
+            uint frame = simulation.frameIndex;
+            float radius = Mod.Settings?.NearbyRadiusMetres ?? 500;
+            var view = market.Build(frame, radius, economy);
+            var seekers = view.Seekers.Where(s => s.Commercial == commercial && !pending.ContainsKey(s.Company)).ToList();
+            if (seekers.Count == 0 || view.Free.Count == 0) { Summary(); return; }
+            var margins = new double[seekers.Count, view.Free.Count];
+            var quotes = new Dictionary<(int, int), BusinessBook.Explained>();
+            for (int c = 0; c < seekers.Count; c++)
+                for (int s = 0; s < view.Free.Count; s++)
+                {
+                    margins[c, s] = double.NegativeInfinity;
+                    var site = view.Free[s];
+                    if (!BusinessSiteMarket.Allows(site.Property, seekers[c])) continue;
+                    if (!market.TryQuote(view, seekers[c], site.X, site.Z, site.Rent, out var q)) continue;
+                    margins[c, s] = q.Quote.Margin;
+                    quotes[(c, s)] = q;
+                }
+            int cap = Math.Max(1, Mod.Settings?.BusinessPlacementsPerPass ?? 4);
+            var placements = SiteMatching.Assign(margins, cap);
+            foreach (var p in placements)
+            {
+                var seeker = seekers[p.Company];
+                var site = view.Free[p.Site];
+                var q = quotes[(p.Company, p.Site)];
+                proposed++;
+                Mod.Log.Info($"business-sites {(apply ? "place" : "would place")} {(commercial ? "shop" : "company")} " +
+                             $"{seeker.Process.m_Output.m_Resource} company={GameReads.Id(seeker.Company)} at site={GameReads.Id(site.Building)} " +
+                             $"margin={q.Quote.Margin:F0} (revenue {q.Quote.Revenue:F0}" +
+                             (double.IsNaN(q.ExpectedCustomers) ? "" : $" from {q.ExpectedCustomers:F1} expected customers") +
+                             $", inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0}; profile {q.ProfileSource})");
+                if (apply)
+                {
+                    var queue = processing.GetRentActionQueue(out var deps);
+                    deps.Complete();
+                    queue.Enqueue(new RentAction { m_Property = site.Building, m_Renter = seeker.Company });
+                    em.SetComponentEnabled<PropertySeeker>(seeker.Company, false);
+                    submitted++;
+                }
+                pending[seeker.Company] = new Pending { Site = site.Building, Frame = frame, Applied = apply, Margin = p.Margin };
+            }
+            int none = seekers.Count - placements.Count;
+            if (none > 0 && placements.Count < cap)
+                Mod.Log.Info($"business-sites {none} {(commercial ? "shop" : "company")} seeker(s) with no positive-margin site among {view.Free.Count} free premises; left to the game");
+            Summary();
+        }
+
+        private void Summary()
+        {
+            uint frame = simulation.frameIndex;
+            if (unchecked(frame - lastSummary) < 16384) return;
+            lastSummary = frame;
+            Mod.Log.Info($"business-sites status mode={Mode}: proposed {proposed}, submitted {submitted}, settled {settled}, refused {recovered}; " +
+                         $"observe comparison: game agreed {agreed}, game chose differently {differed}, game had not placed {unplacedByGame}; pending {pending.Count}");
+        }
+    }
+
+    // Runs the industrial half of business type by site just before the game's
+    // industrial property search, which runs on a different frame from the commercial one.
+    public partial class BusinessSitesIndustrialPass : GameSystemBase
+    {
+        private BusinessSitesSystem capability = null!;
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => 16;
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            capability = World.GetOrCreateSystemManaged<BusinessSitesSystem>();
+        }
+        protected override void OnUpdate() => capability.RunIndustrialPass();
+    }
+}

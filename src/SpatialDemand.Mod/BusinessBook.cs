@@ -1,0 +1,222 @@
+using System;
+using System.Collections.Generic;
+using Game;
+using Game.Buildings;
+using Game.Common;
+using Game.Companies;
+using Game.Economy;
+using Game.Prefabs;
+using Game.Tools;
+using SpatialDemand.Core;
+using Unity.Collections;
+using Unity.Entities;
+using Transform = Game.Objects.Transform;
+
+namespace SpatialDemand.Mod
+{
+    // Shared read-only service: what every placed company sells, earns and spends, and
+    // where, read from the game's company statistics. The game refreshes those once a
+    // game day: customers and input purchases are the last day's, income, input cost
+    // and wages are the game's per-day estimate for that company. Quotes for a business
+    // type at a site are built from these. It never writes to the game.
+    public partial class BusinessBook : GameSystemBase
+    {
+        public struct CompanyRecord
+        {
+            public Entity Entity, Prefab;
+            public float X, Z;
+            public Resource Output;
+            public bool Commercial;
+            public double Customers, Income, InputCost, Wages;
+        }
+
+        public struct Profile
+        {
+            public double Income, InputCost, Wages;
+            public int Count;
+            public string Source;
+        }
+
+        private struct Transport { public float X, Z, PerUnit; }
+
+        private EntityQuery companies;
+        private ResourceSystem resourceSystem = null!;
+        private readonly List<CompanyRecord> records = new List<CompanyRecord>();
+        private readonly Dictionary<Resource, List<Transport>> transport = new Dictionary<Resource, List<Transport>>();
+        private readonly Dictionary<Entity, Profile> byPrefab = new Dictionary<Entity, Profile>();
+        private readonly Dictionary<(Resource, bool), Profile> byOutput = new Dictionary<(Resource, bool), Profile>();
+        private readonly Dictionary<bool, Profile> bySector = new Dictionary<bool, Profile>();
+        private readonly Dictionary<Resource, (double customers, double income, int sellers)> citySales = new Dictionary<Resource, (double, double, int)>();
+
+        public IReadOnlyList<CompanyRecord> Records => records;
+        public uint RefreshedFrame { get; private set; }
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            resourceSystem = World.GetOrCreateSystemManaged<ResourceSystem>();
+            companies = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<PropertyRenter>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<StorageCompany>() },
+            });
+            Enabled = false;
+        }
+
+        protected override void OnUpdate() { }
+
+        public void Refresh(uint frame)
+        {
+            var em = EntityManager;
+            records.Clear(); transport.Clear(); byPrefab.Clear(); byOutput.Clear(); bySector.Clear(); citySales.Clear();
+            var prefabSums = new Dictionary<Entity, Profile>();
+            var outputSums = new Dictionary<(Resource, bool), Profile>();
+            var sectorSums = new Dictionary<bool, Profile>();
+            using var entities = companies.ToEntityArray(Allocator.Temp);
+            foreach (var company in entities)
+            {
+                var prefab = em.GetComponentData<PrefabRef>(company).m_Prefab;
+                if (!em.HasComponent<IndustrialProcessData>(prefab)) continue;
+                var property = em.GetComponentData<PropertyRenter>(company).m_Property;
+                if (property == Entity.Null || !em.HasComponent<Transform>(property)) continue;
+                var position = em.GetComponentData<Transform>(property).m_Position;
+                var process = em.GetComponentData<IndustrialProcessData>(prefab);
+                bool commercial = em.HasComponent<ServiceAvailable>(company);
+                var record = new CompanyRecord
+                {
+                    Entity = company, Prefab = prefab, X = position.x, Z = position.z,
+                    Output = process.m_Output.m_Resource, Commercial = commercial,
+                };
+                if (em.HasComponent<CompanyStatisticData>(company))
+                {
+                    var s = em.GetComponentData<CompanyStatisticData>(company);
+                    record.Customers = s.m_MonthlyCustomerCount;
+                    record.Income = s.m_Income;
+                    record.InputCost = s.m_CostBuyResource;
+                    record.Wages = s.m_WagePaid;
+                    Accumulate(prefabSums, prefab, record);
+                    Accumulate(outputSums, (record.Output, commercial), record);
+                    Accumulate(sectorSums, commercial, record);
+                    if (commercial)
+                    {
+                        citySales.TryGetValue(record.Output, out var sales);
+                        citySales[record.Output] = (sales.customers + record.Customers, sales.income + record.Income, sales.sellers + 1);
+                    }
+                }
+                records.Add(record);
+                if (em.HasBuffer<TradeCost>(company))
+                {
+                    var costs = em.GetBuffer<TradeCost>(company, true);
+                    for (int i = 0; i < costs.Length; i++)
+                    {
+                        if (costs[i].m_BuyCost <= 0) continue;
+                        if (!transport.TryGetValue(costs[i].m_Resource, out var list)) transport[costs[i].m_Resource] = list = new List<Transport>();
+                        list.Add(new Transport { X = position.x, Z = position.z, PerUnit = costs[i].m_BuyCost });
+                    }
+                }
+            }
+            foreach (var p in prefabSums) byPrefab[p.Key] = Average(p.Value, "same type");
+            foreach (var p in outputSums) byOutput[p.Key] = Average(p.Value, "same product");
+            foreach (var p in sectorSums) bySector[p.Key] = Average(p.Value, "sector average");
+            RefreshedFrame = frame;
+        }
+
+        private static void Accumulate<TKey>(Dictionary<TKey, Profile> sums, TKey key, CompanyRecord r)
+        {
+            sums.TryGetValue(key, out var p);
+            p.Income += r.Income; p.InputCost += r.InputCost; p.Wages += r.Wages; p.Count++;
+            sums[key] = p;
+        }
+
+        private static Profile Average(Profile sum, string source) => new Profile
+        {
+            Income = sum.Income / Math.Max(1, sum.Count), InputCost = sum.InputCost / Math.Max(1, sum.Count),
+            Wages = sum.Wages / Math.Max(1, sum.Count), Count = sum.Count, Source = source,
+        };
+
+        // What a business type usually earns and spends per day, from companies of the
+        // same type, else of the same product and sector, else of the sector.
+        public bool TryProfile(Entity prefab, Resource output, bool commercial, out Profile profile)
+        {
+            if (byPrefab.TryGetValue(prefab, out profile)) return true;
+            if (byOutput.TryGetValue((output, commercial), out profile)) return true;
+            return bySector.TryGetValue(commercial, out profile);
+        }
+
+        public double Price(Resource resource)
+        {
+            if (resource == Resource.NoResource) return 0;
+            var lookup = GetComponentLookup<ResourceData>(true);
+            return EconomyUtils.GetIndustrialPrice(resource, resourceSystem.GetPrefabs(), ref lookup);
+        }
+
+        private double NearbyTransport(Resource input, float x, float z, float radius)
+        {
+            if (!transport.TryGetValue(input, out var list)) return 0;
+            double sum = 0, weight = 0;
+            foreach (var t in list)
+            {
+                double dx = t.X - x, dz = t.Z - z;
+                double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                if (w <= 0) continue;
+                sum += w * t.PerUnit; weight += w;
+            }
+            return weight > 0 ? sum / weight : 0;
+        }
+
+        public struct Explained
+        {
+            public SiteQuote Quote;
+            public double ExpectedCustomers;
+            public string ProfileSource;
+        }
+
+        // A business type's quote at a site. Households near the site and shop space under
+        // construction there come from the site records.
+        public bool TryQuote(Entity prefab, IndustrialProcessData process, bool commercial, float x, float z, double rent,
+            float radius, IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> sites, out Explained result)
+        {
+            result = default;
+            var output = process.m_Output.m_Resource;
+            if (!TryProfile(prefab, output, commercial, out var profile)) return false;
+            double revenue = profile.Income;
+            double expected = double.NaN;
+            if (commercial)
+            {
+                double nearbyCustomers = 0, nearbySellers = 0;
+                foreach (var r in records)
+                {
+                    if (!r.Commercial || r.Output != output) continue;
+                    double dx = r.X - x, dz = r.Z - z;
+                    double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                    if (w <= 0) continue;
+                    nearbyCustomers += w * r.Customers; nearbySellers += w;
+                }
+                var homes = Nearby.Around(sites.Values, SiteUse.Residential, x, z, radius);
+                var shops = Nearby.Around(sites.Values, SiteUse.Commercial, x, z, radius);
+                double cityHouseholds = 0;
+                foreach (var s in sites) if (s.Key.use == SiteUse.Residential) cityHouseholds += s.Value.Occupied;
+                citySales.TryGetValue(output, out var sales);
+                double perHousehold = cityHouseholds > 0 ? sales.customers / cityHouseholds : 0;
+                expected = Commerce.ExpectedCustomers(nearbyCustomers, nearbySellers, homes.Occupied, perHousehold, shops.UnderConstruction);
+                // Money per customer from the game's own figures for sellers of this product.
+                if (sales.customers > 0) revenue = expected * sales.income / sales.customers;
+            }
+            double factor = 1; int inputs = 0; double sumFactor = 0;
+            foreach (var input in new[] { process.m_Input1.m_Resource, process.m_Input2.m_Resource })
+            {
+                if (input == Resource.NoResource) continue;
+                inputs++;
+                sumFactor += Industry.DeliveredInputCost(1, Price(input), NearbyTransport(input, x, z, radius));
+            }
+            if (inputs > 0) factor = sumFactor / inputs;
+            result = new Explained
+            {
+                Quote = new SiteQuote { Revenue = revenue, InputCost = profile.InputCost * factor, Wages = profile.Wages, Rent = rent },
+                ExpectedCustomers = expected,
+                ProfileSource = profile.Source,
+            };
+            return true;
+        }
+    }
+}

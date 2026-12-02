@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using Game;
+using Game.Agents;
+using Game.Buildings;
+using Game.Common;
+using Game.Companies;
+using Game.Economy;
+using Game.Prefabs;
+using Game.Tools;
+using SpatialDemand.Core;
+using Unity.Collections;
+using Unity.Entities;
+using Transform = Game.Objects.Transform;
+using UnderConstruction = Game.Objects.UnderConstruction;
+
+namespace SpatialDemand.Mod
+{
+    // Shared read-only service: companies looking for premises, premises free now, and
+    // premises under construction, with a quote for any company at any of them. It never
+    // writes to the game.
+    public partial class BusinessSiteMarket : GameSystemBase
+    {
+        public sealed class Seeker
+        {
+            public Entity Company, Prefab;
+            public IndustrialProcessData Process;
+            public bool Commercial;
+        }
+
+        public sealed class Site
+        {
+            public Entity Building, Prefab, Edge;
+            public BuildingPropertyData Property;
+            public float X, Z;
+            public double Rent;
+            public bool UnderConstruction;
+        }
+
+        public sealed class View
+        {
+            public readonly List<Seeker> Seekers = new List<Seeker>();
+            public readonly List<Site> Free = new List<Site>();
+            public readonly List<Site> Building = new List<Site>();
+            public IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> Sites = new Dictionary<(Entity, SiteUse), SiteRecord>();
+            public float Radius;
+        }
+
+        private EntityQuery seekers, premises;
+        private BusinessBook book = null!;
+        private SiteRecordsSystem siteRecords = null!;
+
+        public BusinessBook Book => book;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            book = World.GetOrCreateSystemManaged<BusinessBook>();
+            siteRecords = World.GetOrCreateSystemManaged<SiteRecordsSystem>();
+            seekers = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<PropertySeeker>(), ComponentType.ReadOnly<PrefabRef>() },
+                None = new[] { ComponentType.ReadOnly<StorageCompany>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Created>() },
+            });
+            premises = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Transform>(), ComponentType.ReadOnly<Renter>() },
+                Any = new[] { ComponentType.ReadOnly<CommercialProperty>(), ComponentType.ReadOnly<IndustrialProperty>(), ComponentType.ReadOnly<OfficeProperty>() },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Abandoned>(),
+                    ComponentType.ReadOnly<Condemned>(), ComponentType.ReadOnly<Destroyed>(), ComponentType.ReadOnly<Signature>(),
+                },
+            });
+            Enabled = false;
+        }
+
+        protected override void OnUpdate() { }
+
+        public bool HasSeekers => !seekers.IsEmpty;
+
+        // Reads seekers, premises, company records and site records. Call after completing
+        // jobs. Company and site records are refreshed at most every 256 frames.
+        public View Build(uint frame, float radius, EconomyParameterData economy)
+        {
+            var em = EntityManager;
+            if (unchecked(frame - book.RefreshedFrame) >= 256 || book.RefreshedFrame == 0)
+            {
+                book.Refresh(frame);
+                siteRecords.Refresh();
+            }
+            var view = new View { Sites = siteRecords.Records, Radius = radius };
+            using (var entities = seekers.ToEntityArray(Allocator.Temp))
+                foreach (var company in entities)
+                {
+                    if (em.HasComponent<PropertyRenter>(company) && em.GetComponentData<PropertyRenter>(company).m_Property != Entity.Null) continue;
+                    var prefab = em.GetComponentData<PrefabRef>(company).m_Prefab;
+                    if (!em.HasComponent<IndustrialProcessData>(prefab)) continue;
+                    view.Seekers.Add(new Seeker
+                    {
+                        Company = company, Prefab = prefab, Process = em.GetComponentData<IndustrialProcessData>(prefab),
+                        Commercial = em.HasComponent<ServiceAvailable>(company),
+                    });
+                }
+            using (var entities = premises.ToEntityArray(Allocator.Temp))
+                foreach (var b in entities)
+                {
+                    bool building = em.HasComponent<UnderConstruction>(b);
+                    var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
+                    if (building)
+                    {
+                        var next = em.GetComponentData<UnderConstruction>(b).m_NewPrefab;
+                        if (next != Entity.Null) prefab = next;
+                    }
+                    else if (!em.HasComponent<PropertyOnMarket>(b)) continue;
+                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                    bool taken = false;
+                    foreach (var r in em.GetBuffer<Renter>(b, true))
+                        if (em.HasComponent<CompanyData>(r.m_Renter)) { taken = true; break; }
+                    if (taken) continue;
+                    var data = em.GetComponentData<Building>(b);
+                    var pos = em.GetComponentData<Transform>(b).m_Position;
+                    var site = new Site
+                    {
+                        Building = b, Prefab = prefab, Edge = data.m_RoadEdge, Property = em.GetComponentData<BuildingPropertyData>(prefab),
+                        X = pos.x, Z = pos.z, UnderConstruction = building,
+                        Rent = building ? GameReads.RentPerUnit(em, prefab, GameReads.LandValueOf(em, data.m_RoadEdge), economy)
+                                        : em.GetComponentData<PropertyOnMarket>(b).m_AskingRent,
+                    };
+                    (building ? view.Building : view.Free).Add(site);
+                }
+            return view;
+        }
+
+        // The game's own compatibility rule between a company and premises.
+        public static bool Allows(BuildingPropertyData property, Seeker seeker)
+        {
+            var output = seeker.Process.m_Output.m_Resource;
+            var input = seeker.Process.m_Input1.m_Resource | seeker.Process.m_Input2.m_Resource;
+            var allowed = seeker.Commercial ? property.m_AllowedSold : property.m_AllowedManufactured;
+            return (output & allowed) != Resource.NoResource && (input & property.m_AllowedInput) == input;
+        }
+
+        public bool TryQuote(View view, Seeker seeker, float x, float z, double rent, out BusinessBook.Explained quote) =>
+            book.TryQuote(seeker.Prefab, seeker.Process, seeker.Commercial, x, z, rent, view.Radius, view.Sites, out quote);
+
+        // The best margin a seeker could get at premises free now or being built, other
+        // than the one excluded. Negative infinity if none fits.
+        public double BestOtherMargin(View view, Seeker seeker, Entity exclude)
+        {
+            double best = double.NegativeInfinity;
+            foreach (var list in new[] { view.Free, view.Building })
+                foreach (var site in list)
+                {
+                    if (site.Building == exclude || !Allows(site.Property, seeker)) continue;
+                    if (TryQuote(view, seeker, site.X, site.Z, site.Rent, out var q)) best = Math.Max(best, q.Quote.Margin);
+                }
+            return best;
+        }
+
+        // The highest rent at which some seeking company would take premises of this kind
+        // at this position. Null if none would.
+        public double? FillPrice(View view, BuildingPropertyData property, float x, float z, Entity exclude, out int bidders)
+        {
+            var bids = new List<(double, double)>();
+            foreach (var seeker in view.Seekers)
+            {
+                if (!Allows(property, seeker) || !TryQuote(view, seeker, x, z, 0, out var q)) continue;
+                bids.Add((q.Quote.Gross, BestOtherMargin(view, seeker, exclude)));
+            }
+            bidders = bids.Count;
+            return SiteMatching.FillPrice(bids);
+        }
+    }
+}
