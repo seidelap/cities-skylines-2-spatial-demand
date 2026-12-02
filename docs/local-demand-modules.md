@@ -25,6 +25,10 @@ from the source snapshot in [references](references.md), not the current game.
   local wages. Business sites are judged by their advantage over what the
   same type makes where its kind is now, because the game's statistics show whole
   sectors losing money in a young city.
+- **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
+  source. Systems live for the whole game session, so every capability and service
+  now forgets the loaded city before another save loads. See
+  [in-game checks](in-game-checks.md) for what was confirmed in the game.
 
 ## How the mod is called
 

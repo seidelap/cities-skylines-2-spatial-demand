@@ -43,8 +43,7 @@ namespace SpatialDemand.Mod
         }
 
         // A new segment whose middle lies this close to where a street lay before it went
-        // or changed shape is
-        // a piece or a replacement of it.
+        // or changed shape is a piece or a replacement of it.
         private const float SameStreetMetres = 8f;
 
         private EntityQuery edges, ownedEdges, buildings, preferences;

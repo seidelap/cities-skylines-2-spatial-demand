@@ -146,6 +146,46 @@ day, so effects show within minutes.
   weights back to the game.
 - **Unload:** every capability released on exit; no errors from the mod.
 
+## Version 0.8.1 — review fixes
+
+What changed: fixes from a read of the whole mod against the game's source.
+
+- Every capability and service forgets the loaded city before another save loads.
+  Before, a second load in one session made market land value treat every street as
+  new and give it its neighbours' average.
+- Market land value runs on the same frames as the game's land value update, just
+  before it, so its segments are taken back before the game's first update after a load.
+- The new piece of a split street keeps that street's value.
+- Business sites leave extractor companies and extractor premises to the game.
+- Local wages count nearby adults out of work through a grid, and business quotes
+  reuse per-place figures within a refresh.
+- The industrial pass stops after a failure, and trade prices start from the game's
+  prices when Apply begins.
+
+Results, 2 December 2026, game 1.6.4f1, everything on Apply.
+
+- **Build:** 0 warnings and 0 errors, both builds; 72 of 72 core tests passed.
+- **First load** (the newest autosave): all capabilities ran as in 0.8.0. Market land
+  value logged "first sight of this city: 123 segments keep their own values".
+- **Second load in the same session** (the Pittston save, from the pause menu): all
+  seven capabilities logged that they cleared what they remembered. Market land value
+  again logged first sight with 123 segments keeping their own values; recorded home
+  seekers dropped from 177 to 1 and trade prices started again from the originals.
+  No errors.
+- **Construction with few seekers:** just after that load 25 proposed homes were let
+  through as "too-few-seekers-recorded", none rejected.
+- **Road split:** a road built across an existing street added 4 segments and removed
+  none: the game keeps the old segment for one piece and makes a new one for the
+  other. The first build looked only for segments that had gone, so all 4 started at
+  their neighbours' average. The second build matches new segments against where
+  streets lay at the last pass. **That second build is not checked in the game.**
+
+Not checked: the corrected road-split recognition, extractor companies (the test city
+has none), and speed in a large city. The game could not be started again after the
+second build: Steam required that day's game update before launching, and the update
+needs 50.41 GB free on a disk with 41.3 GB free. The mod has not been built or run
+against the updated game.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
