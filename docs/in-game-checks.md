@@ -317,6 +317,58 @@ Apply); the predicted fill rent for homes (it sat at its cap); company entry (no
 premise stood empty long enough); extractors; a large or congested city; the intended
 pace of one land value and wage check a game day.
 
+## Version 0.11 — profit instead of peers, and who sets a street's value
+
+What exists: decisions by money left after rent while quotes follow the game's
+accounts; companies with no site that pays kept out of the game's search; a street's
+land value set by the strongest use on it (0.11.1; the weakest in 0.11.0); household
+bids that leave room for shopping; staffing counted by source; the mod's own wage
+premium in the quote.
+
+Results, 2 December 2026, game 1.7.0f1, the same city and settings as 0.10, started
+from the last 0.10 autosave with land value near its cap. 0.11.0 ran 0.7 game days,
+0.11.1 ran 1.4 to 1.75.
+
+- **Build:** 0 warnings and 0 errors; 96 of 96 core tests passed.
+- **Predictions against results, 0.11.1:**
+  - Shops, 16: revenue 101% of predicted (240,997 against 242,413 received), inputs
+    98%, other costs 81%.
+  - Industry, 13: revenue 102%, inputs 76%, other costs 96%.
+  - Offices: one company; revenue 96%, left after everything −9,646 predicted against
+    −9,560 measured.
+- **Staffing, 0.11.0:** two companies placed that session were predicted 20 and 28
+  staff and had 16 and 19 after half a day, none of them commuters. The labour reading
+  showed no free homes and 46 people working below their education.
+- **Profit rule:** in 0.11.1 no company was placed in 1.75 days and none was created
+  by company entry: no site left any type money after rent. Two premises had come
+  free by the end and their streets were stepping down.
+- **Land value:** the average on built streets stopped rising and fell from 259 to
+  253. Streets full of homes sat at the cap of 300.
+- **Exit:** every capability released; no errors from the mod.
+
+Seen and not fixed:
+
+- **Waiting does not work.** The game removes a company that has no premises and is
+  not searching: 862 companies were held in the 0.11.1 run and all but a handful were
+  gone within seconds, each replaced by a new one the game created. No unprofitable
+  company got premises, which is the intent, but it is churn, and the log gets one line
+  for each.
+- **One empty home sinks a street.** A street with 13 of 14 homes taken stepped down
+  at 28 checks in a row, to a land value of 0, and the last home still did not fill.
+  Any empty unit pulls a street down however many are full.
+- **Full home streets go to the cap.** At the last check 26 of 27 priced streets still
+  had a higher bid. A household's bid is its income less a day's shopping, in a city
+  where home rents are a few percent of income.
+- **Business is still losing money** at these land values: industry about 124,000 a
+  day, shops about 56,000. Four industrial companies and two shops went in the run.
+- **Other costs for shops** came out at 81% of predicted: the quote takes the wage
+  premium as it stands at the end, and it had been climbing from zero all run.
+
+Not checked: a street where one use is priced out beside another that fills it (none
+arose); whether a priced-out building decays to abandoned; whether a proposal turned
+down on a held street blocks building elsewhere; the intended pace of one check a
+game day; a larger city with shops along residential streets.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
