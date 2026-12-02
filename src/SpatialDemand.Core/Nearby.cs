@@ -39,6 +39,47 @@ namespace SpatialDemand.Core
         public double PerCompany(double total) => Companies > 0 ? total / Companies : 0;
     }
 
+    // Points bucketed on a square grid, so a weighted count around a place only looks
+    // at the cells its radius can reach instead of at every point in the city.
+    public sealed class PointGrid
+    {
+        private readonly double cell;
+        private readonly Dictionary<(int, int), List<(float x, float z)>> cells = new Dictionary<(int, int), List<(float, float)>>();
+
+        public int Count { get; private set; }
+
+        public PointGrid(double cellSize) { cell = cellSize > 0 ? cellSize : 1; }
+
+        private int Index(double v) => (int)Math.Floor(v / cell);
+
+        public void Add(float x, float z)
+        {
+            var key = (Index(x), Index(z));
+            if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<(float, float)>();
+            list.Add((x, z));
+            Count++;
+        }
+
+        // The same answer as summing Nearby.Weight over every point added.
+        public double WeightedCount(float x, float z, double radius)
+        {
+            double reach = radius > 0 ? radius : 0;
+            int x0 = Index(x - reach), x1 = Index(x + reach), z0 = Index(z - reach), z1 = Index(z + reach);
+            double sum = 0;
+            for (int i = x0; i <= x1; i++)
+                for (int j = z0; j <= z1; j++)
+                {
+                    if (!cells.TryGetValue((i, j), out var list)) continue;
+                    foreach (var (px, pz) in list)
+                    {
+                        double dx = px - x, dz = pz - z;
+                        sum += Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                    }
+                }
+            return sum;
+        }
+    }
+
     public static class Nearby
     {
         // Weight of a site at a given distance: 1 at the point, falling smoothly to 0

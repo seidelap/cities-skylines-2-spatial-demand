@@ -47,6 +47,8 @@ namespace SpatialDemand.Mod
 
         public override void Release() { }
         public override void Maintain() { }
+        // The bars go back to the game's until proposals in the next city are judged.
+        protected override void ForgetCity() { Tally.Clear(); }
 
         public override void Run(bool apply)
         {

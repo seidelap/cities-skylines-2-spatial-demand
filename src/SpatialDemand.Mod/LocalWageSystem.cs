@@ -60,6 +60,7 @@ namespace SpatialDemand.Mod
         }
 
         public override void Release() { premiums.Clear(); lastCheck = uint.MaxValue; }
+        protected override void ForgetCity() { premiums.Clear(); lastCheck = uint.MaxValue; }
         public override void Maintain() { }
 
         public override void Run(bool apply)
@@ -83,8 +84,9 @@ namespace SpatialDemand.Mod
                 Min = -(Mod.Settings?.WageMaxPercent ?? 50) / 250.0,
             };
 
-            // Where the people out of work live.
-            var idle = new List<(float x, float z)>();
+            // Where the people out of work live, on a grid so each workplace only looks
+            // at those within its radius.
+            var idle = new PointGrid(radius);
             using (var people = jobless.ToEntityArray(Allocator.Temp))
                 foreach (var person in people)
                 {
@@ -96,7 +98,7 @@ namespace SpatialDemand.Mod
                     var home = em.GetComponentData<PropertyRenter>(household).m_Property;
                     if (home == Entity.Null || !em.HasComponent<Transform>(home)) continue;
                     var p = em.GetComponentData<Transform>(home).m_Position;
-                    idle.Add((p.x, p.z));
+                    idle.Add(p.x, p.z);
                 }
 
             int up = 0, down = 0, held = 0, paidWorkers = 0;
@@ -111,12 +113,7 @@ namespace SpatialDemand.Mod
                     var pos = em.GetComponentData<Transform>(site).m_Position;
                     var employees = em.GetBuffer<Employee>(company, true);
                     int open = Math.Max(0, em.GetComponentData<WorkProvider>(company).m_MaxWorkers - employees.Length);
-                    double nearby = 0;
-                    foreach (var (x, z) in idle)
-                    {
-                        double dx = x - pos.x, dz = z - pos.z;
-                        nearby += Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
-                    }
+                    double nearby = idle.WeightedCount(pos.x, pos.z, radius);
                     premiums.TryGetValue(company, out double premium);
                     var (next, step) = LocalWage.Step(premium, open, nearby, rules);
                     premiums[company] = next;

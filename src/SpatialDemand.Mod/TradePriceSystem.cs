@@ -21,8 +21,9 @@ namespace SpatialDemand.Mod
     // that one figure, everything (companies, shops, statistics) sees the same price.
     //
     // Observe logs the prices it would set. Apply writes them to the product's price;
-    // Release restores the originals. Prices are prefab data the game rebuilds when a
-    // save loads, so nothing of this is saved.
+    // Release restores the originals. Prices are prefab data: the game sets them once
+    // when it starts and never saves them, so nothing of this reaches a save, and a
+    // changed price lasts across loads until Release restores it.
     public partial class TradePriceSystem : CapabilitySystem
     {
         private TradeSystem trade = null!;
@@ -32,6 +33,7 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<Resource, float2> original = new Dictionary<Resource, float2>();
         private readonly Dictionary<Resource, double> multiplier = new Dictionary<Resource, double>();
         private uint lastLog;
+        private bool applying;
 
         protected override string CapabilityName => "trade-prices";
         protected override CapabilityMode RequestedMode => Mod.Settings?.TradePrices ?? CapabilityMode.Off;
@@ -47,8 +49,12 @@ namespace SpatialDemand.Mod
             balancesField = typeof(TradeSystem).GetField("m_TradeBalances", BindingFlags.Instance | BindingFlags.NonPublic);
         }
 
+        // Another city has its own trade position: its prices start from the originals.
+        protected override void ForgetCity() { multiplier.Clear(); }
+
         public override void Release()
         {
+            applying = false;
             if (original.Count == 0) return;
             EntityManager.CompleteAllTrackedJobs();
             var prefabs = resourceSystem.GetPrefabs();
@@ -73,6 +79,10 @@ namespace SpatialDemand.Mod
             EntityManager.CompleteAllTrackedJobs();
             var balances = (NativeArray<int>)balancesField.GetValue(trade);
             if (!balances.IsCreated) return;
+            // Apply starts from the game's prices and drifts from there, whatever
+            // Observe had worked out before it.
+            if (apply && !applying) multiplier.Clear();
+            applying = apply;
             var rules = new TradeDepthRules
             {
                 Depth = (Mod.Settings?.TradeDepthPercent ?? 30) / 100.0,

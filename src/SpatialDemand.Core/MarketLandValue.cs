@@ -46,6 +46,16 @@ namespace SpatialDemand.Core
             return (up, up > clamped ? LandValueStep.Up : LandValueStep.Hold, "full-higher-bid");
         }
 
+        // Where a segment's value starts. When a city is first seen, every street keeps
+        // the value it has. Later, a piece of a street that was split or replaced keeps
+        // that street's value, and any other new street starts at its neighbours' average.
+        public static double StartFor(bool firstSight, double own, double? replaced, IEnumerable<double> neighbourValues)
+        {
+            if (firstSight) return own;
+            if (replaced.HasValue && !double.IsNaN(replaced.Value)) return replaced.Value;
+            return Start(neighbourValues, own);
+        }
+
         // A new street starts at the average of its neighbours' values.
         public static double Start(IEnumerable<double> neighbourValues, double fallback)
         {
@@ -91,5 +101,8 @@ namespace SpatialDemand.Core
         }
 
         public int Count(string kind) => outcomes.TryGetValue(kind, out var q) ? q.Count : 0;
+
+        // Forgets everything, for example when another city is loaded.
+        public void Clear() => outcomes.Clear();
     }
 }

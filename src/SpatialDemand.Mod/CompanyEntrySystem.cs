@@ -64,6 +64,11 @@ namespace SpatialDemand.Mod
         // Nothing to undo: companies already created are ordinary companies.
         public override void Release() { }
 
+        protected override void ForgetCity()
+        {
+            vacantSince.Clear(); lastCalled.Clear(); pending.Clear(); recentEntries.Clear();
+        }
+
         public override void Maintain()
         {
             if (pending.Count == 0) return;

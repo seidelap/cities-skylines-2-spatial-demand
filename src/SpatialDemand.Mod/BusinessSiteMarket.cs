@@ -62,7 +62,13 @@ namespace SpatialDemand.Mod
             seekers = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<PropertySeeker>(), ComponentType.ReadOnly<PrefabRef>() },
-                None = new[] { ComponentType.ReadOnly<Game.Companies.StorageCompany>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Created>() },
+                // Warehouses and extractors are left to the game: it places extractors by
+                // what the deposit under them holds, which is not judged here.
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Game.Companies.StorageCompany>(), ComponentType.ReadOnly<Game.Companies.ExtractorCompany>(),
+                    ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Created>(),
+                },
             });
             premises = GetEntityQuery(new EntityQueryDesc
             {
@@ -72,6 +78,7 @@ namespace SpatialDemand.Mod
                 {
                     ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Abandoned>(),
                     ComponentType.ReadOnly<Condemned>(), ComponentType.ReadOnly<Destroyed>(), ComponentType.ReadOnly<Signature>(),
+                    ComponentType.ReadOnly<Game.Buildings.ExtractorProperty>(),
                 },
             });
             Enabled = false;

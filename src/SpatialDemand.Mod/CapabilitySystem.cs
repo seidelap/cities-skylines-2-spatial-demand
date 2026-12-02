@@ -33,6 +33,24 @@ namespace SpatialDemand.Mod
             Live.Add(this);
         }
 
+        // Forget everything remembered about the city that was loaded. Systems live for
+        // the whole game session, so without this a second load would carry the first
+        // city's streets, companies and households into the next. It must not touch
+        // the game: what Apply changed is still handled by Release.
+        protected virtual void ForgetCity() { }
+
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            try
+            {
+                ForgetCity();
+                if (modeSwitch.Current != CapabilityMode.Off)
+                    Mod.Log.Info($"{CapabilityName} cleared what it remembered of the previous city before a load");
+            }
+            catch (System.Exception error) { Mod.Log.Error(error, $"{CapabilityName} could not clear its memory before a load"); }
+        }
+
         protected override void OnUpdate()
         {
             var previous = modeSwitch.Step(RequestedMode, this);

@@ -86,6 +86,36 @@ internal static class NearbyTests
             Near(0, s.Vacancy); Near(0, s.PerCompany(s.Income));
         });
 
+        test("a point grid counts exactly as summing every point does", () =>
+        {
+            var random = new Random(7);
+            var points = new (float x, float z)[400];
+            var grid = new PointGrid(500);
+            for (int i = 0; i < points.Length; i++)
+            {
+                points[i] = ((float)(random.NextDouble() * 6000 - 3000), (float)(random.NextDouble() * 6000 - 3000));
+                grid.Add(points[i].x, points[i].z);
+            }
+            Assert.Equal(400, grid.Count);
+            foreach (double radius in new[] { 500.0, 120.0, 1300.0 })
+                for (int q = 0; q < 25; q++)
+                {
+                    float x = (float)(random.NextDouble() * 7000 - 3500), z = (float)(random.NextDouble() * 7000 - 3500);
+                    double direct = 0;
+                    foreach (var p in points)
+                        direct += Nearby.Weight(Math.Sqrt((p.x - x) * (double)(p.x - x) + (p.z - z) * (double)(p.z - z)), radius);
+                    Near(direct, grid.WeightedCount(x, z, radius), 1e-6);
+                }
+        });
+
+        test("a point grid with a zero radius counts only points at the place", () =>
+        {
+            var grid = new PointGrid(500);
+            grid.Add(10, 10); grid.Add(10, 10); grid.Add(11, 10);
+            Near(2, grid.WeightedCount(10, 10, 0));
+            Near(0, new PointGrid(500).WeightedCount(0, 0, 500));
+        });
+
         test("vacancy never goes negative when tenants exceed recorded space", () =>
         {
             var s = Nearby.Around(new[] { Site(0, 0, SiteUse.Residential, 2, 3) }, SiteUse.Residential, 0, 0, 500);

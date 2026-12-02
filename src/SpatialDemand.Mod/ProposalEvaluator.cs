@@ -66,6 +66,13 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate() { }
 
+        // Judgements belong to the city they were made in.
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            cache.Clear(); recent.Clear(); cacheFrame = uint.MaxValue;
+        }
+
         public bool AnyDefinitions => !definitions.IsEmptyIgnoreFilter;
 
         // Zoned buildings the game proposed this frame.

@@ -64,6 +64,13 @@ namespace SpatialDemand.Mod
             RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()));
         }
 
+        // Households of the city that was loaded before mean nothing in the next one.
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            recent.Clear();
+        }
+
         protected override void OnUpdate()
         {
             if (stopped || !Wanted || seekers.IsEmpty) return;

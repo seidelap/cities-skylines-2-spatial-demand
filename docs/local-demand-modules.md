@@ -115,7 +115,7 @@ Each has modules of its own and touches nothing above.
 | Capability | Modules | Writes | Main downstream effect |
 |---|---|---|---|
 | Site-led company entry | `CompanyEntrySystem`; entry choice in the core | New company entities, created the way the game's spawner creates them, and a rent request | The game's spawner skips a product while a company of it is still seeking, so the two do not double up |
-| Outside trade prices with depth | `TradePriceSystem`; price targets and drift in the core | Each tradable product's price, from the game's running net trade per product | Every price in the game is anchored to that one figure, so all systems see the same price; prices are prefab data, rebuilt when a save loads |
+| Outside trade prices with depth | `TradePriceSystem`; price targets and drift in the core | Each tradable product's price, from the game's running net trade per product | Every price in the game is anchored to that one figure, so all systems see the same price; prices are prefab data, set once when the game starts and never saved |
 | Local wages | `LocalWageSystem`; premium steps in the core | Money from each company to its workers' households, as a premium on the citywide wage | The game reads the citywide wage inside compiled jobs (pay, household income, wage bills, graduation), which a mod cannot safely change, so those figures and the game's job search still see the citywide wage |
 
 What changed from the plan: trade depth moves the product's price rather than the

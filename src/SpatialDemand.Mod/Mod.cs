@@ -50,7 +50,7 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
 
             var s = Settings;
-            Log.Info($"Spatial Demand 0.8.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+            Log.Info($"Spatial Demand 0.8.1: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
                      $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages}, site records {s.SiteRecords}.");
         }

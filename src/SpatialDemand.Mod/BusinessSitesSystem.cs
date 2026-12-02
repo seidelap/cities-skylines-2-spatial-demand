@@ -30,6 +30,7 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<Entity, Pending> pending = new Dictionary<Entity, Pending>();
         private long proposed, submitted, settled, recovered, agreed, differed, unplacedByGame;
         private uint lastSummary, lastNoneCommercial, lastNoneIndustrial;
+        private bool industrialStopped;
 
         protected override string CapabilityName => "business-sites";
         protected override CapabilityMode RequestedMode => Mod.Settings?.BusinessSites ?? CapabilityMode.Off;
@@ -47,6 +48,7 @@ namespace SpatialDemand.Mod
         // Nothing to undo: the game's own search takes over. Pending receipts are still
         // checked by Maintain.
         public override void Release() { }
+        protected override void ForgetCity() { pending.Clear(); }
 
         public override void Maintain()
         {
@@ -89,9 +91,14 @@ namespace SpatialDemand.Mod
         // Called by the industrial pass system, just before the game's industrial search.
         internal void RunIndustrialPass()
         {
-            if (Mode == CapabilityMode.Off) return;
+            if (Mode == CapabilityMode.Off || industrialStopped) return;
             try { Pass(Mode == CapabilityMode.Apply, commercial: false); }
-            catch (Exception error) { Mod.Log.Error(error, "business-sites industrial pass failed; the game's search places these companies"); }
+            catch (Exception error)
+            {
+                // Like a fault in the capability itself: stop for the session, say so once.
+                industrialStopped = true;
+                Mod.Log.Error(error, "business-sites industrial pass failed and is stopped for this session; the game's search places these companies");
+            }
         }
 
         private void Pass(bool apply, bool commercial)

@@ -38,7 +38,13 @@ namespace SpatialDemand.Mod
             public double Value;
             public int EmptyDays;
             public uint LastStep;
+            // Where the segment lies, so pieces of it can be recognised after a split.
+            public Colossal.Mathematics.Bezier4x3 Line;
         }
+
+        // A new segment whose middle lies this close to a segment that has just gone is
+        // a piece or a replacement of it.
+        private const float SameStreetMetres = 8f;
 
         private EntityQuery edges, ownedEdges, buildings, preferences;
         private SimulationSystem simulation = null!;
@@ -56,7 +62,11 @@ namespace SpatialDemand.Mod
 
         protected override string CapabilityName => "market-land-value";
         protected override CapabilityMode RequestedMode => Mod.Settings?.MarketLandValue ?? CapabilityMode.Off;
-        public override int GetUpdateInterval(SystemUpdatePhase phase) => 4096;
+        // The same interval as the game's land value update, so this runs on the same
+        // frames, just before it. The tags that keep the game's update off the market's
+        // segments are not saved, and this way they are back before the game's first
+        // update after a load can pull every street toward its formula.
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => GameReads.FramesPerDay / LandValueSystem.kUpdatesPerDay;
 
         protected override void OnCreate()
         {
@@ -89,6 +99,14 @@ namespace SpatialDemand.Mod
 
         public override void Maintain() { }
 
+        // The next city's streets are all seen for the first time and keep their values.
+        protected override void ForgetCity()
+        {
+            streets.Clear();
+            seeded = false;
+            lastDaily = uint.MaxValue;
+        }
+
         public override void Release()
         {
             if (swapped && edgeGroupField != null)
@@ -114,24 +132,40 @@ namespace SpatialDemand.Mod
             using var all = edges.ToEntityArray(Allocator.Temp);
             using var values = edges.ToComponentDataArray<LandValue>(Allocator.Temp);
             using var curves = edges.ToComponentDataArray<Curve>(Allocator.Temp);
-            // First sight: every existing street keeps its value. Later arrivals are new
-            // streets and start at the average of their neighbours.
+            // First sight of a city: every street keeps its value. Later arrivals are
+            // either pieces of a street that was just split or replaced, which keep that
+            // street's value, or new streets, which start at their neighbours' average.
             var positions = new Dictionary<Entity, float3>();
             for (int i = 0; i < all.Length; i++) positions[all[i]] = MathUtilsMid(curves[i]);
+            var gone = streets.Where(s => !positions.ContainsKey(s.Key)).ToList();
+            int kept = 0, inherited = 0, averaged = 0;
+            double keptSum = 0;
             for (int i = 0; i < all.Length; i++)
             {
-                if (streets.ContainsKey(all[i])) continue;
-                double start = values[i].m_LandValue;
+                if (streets.TryGetValue(all[i], out var known)) { known.Line = curves[i].m_Bezier; continue; }
+                var here = positions[all[i]];
+                Street? parent = null;
                 if (seeded)
                 {
-                    var here = positions[all[i]];
-                    start = MarketLandValue.Start(streets.Where(s => positions.TryGetValue(s.Key, out var p) && math.distance(p.xz, here.xz) < 300)
-                        .Select(s => s.Value.Value), values[i].m_LandValue);
+                    float nearest = SameStreetMetres;
+                    foreach (var g in gone)
+                    {
+                        float d = Colossal.Mathematics.MathUtils.Distance(g.Value.Line.xz, here.xz, out _);
+                        if (d < nearest) { nearest = d; parent = g.Value; }
+                    }
                 }
-                streets[all[i]] = new Street { Value = start, LastStep = frame };
+                double start = MarketLandValue.StartFor(!seeded, values[i].m_LandValue, parent?.Value,
+                    !seeded || parent != null ? Enumerable.Empty<double>()
+                        : streets.Where(s => positions.TryGetValue(s.Key, out var p) && math.distance(p.xz, here.xz) < 300).Select(s => s.Value.Value));
+                if (!seeded) { kept++; keptSum += start; } else if (parent != null) inherited++; else averaged++;
+                streets[all[i]] = new Street { Value = start, EmptyDays = parent?.EmptyDays ?? 0, LastStep = frame, Line = curves[i].m_Bezier };
             }
+            foreach (var g in gone) streets.Remove(g.Key);
+            if (!seeded)
+                Mod.Log.Info($"market-land-value first sight of this city: {kept} segments keep their own values, average {(kept > 0 ? keptSum / kept : 0):F2}");
+            else if (inherited + averaged > 0)
+                Mod.Log.Info($"market-land-value new segments: {inherited} kept the value of the street they replaced, {averaged} started at their neighbours' average; {gone.Count} segments gone");
             seeded = true;
-            foreach (var gone in streets.Keys.Where(e => !positions.ContainsKey(e)).ToList()) streets.Remove(gone);
 
             if (apply) TakeOwnership(all);
             // The first check comes one interval after the capability starts. A street steps

@@ -161,5 +161,22 @@ internal static class ModelTests
             Near(0, t.Share("residential")!.Value);
             Assert.Equal(2, t.Count("residential"));
         });
+        test("a cleared demand tally has judged nothing", () =>
+        {
+            var t = new DemandTally(5);
+            t.Add("office", true);
+            t.Clear();
+            Assert.True(t.Share("office") == null);
+            Assert.Equal(0, t.Count("office"));
+        });
+        test("a street keeps its own value when a city is first seen", () =>
+            Near(42, MarketLandValue.StartFor(true, 42, 90, new[] { 10.0, 20.0 })));
+        test("a piece of a split or replaced street keeps that street's value", () =>
+            Near(90, MarketLandValue.StartFor(false, 42, 90, new[] { 10.0, 20.0 })));
+        test("any other new street starts at its neighbours' average, or its own value with none", () =>
+        {
+            Near(15, MarketLandValue.StartFor(false, 42, null, new[] { 10.0, 20.0 }));
+            Near(42, MarketLandValue.StartFor(false, 42, null, new double[0]));
+        });
     }
 }

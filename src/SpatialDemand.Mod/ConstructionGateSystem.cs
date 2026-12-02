@@ -47,6 +47,8 @@ namespace SpatialDemand.Mod
             World.GetExistingSystemManaged<ConstructionBypassSystem>()?.Restore();
         }
 
+        protected override void ForgetCity() { ForcedBatch = false; }
+
         public override void Maintain()
         {
             // A batch proposed past the demand bars must never leak if Apply was switched off

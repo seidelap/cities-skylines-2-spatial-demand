@@ -49,6 +49,12 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<(Resource, bool), Profile> byOutput = new Dictionary<(Resource, bool), Profile>();
         private readonly Dictionary<bool, Profile> bySector = new Dictionary<bool, Profile>();
         private readonly Dictionary<Resource, (double customers, double income, int sellers)> citySales = new Dictionary<Resource, (double, double, int)>();
+        // Worked out once per refresh rather than once per quote: every type quoted at
+        // the same place sees the same homes and shop space, and every seller of the
+        // same product the same customers.
+        private double? cityHouseholds;
+        private readonly Dictionary<(float, float, float), (double homes, double shopSpaceBuilding)> around = new Dictionary<(float, float, float), (double, double)>();
+        private readonly Dictionary<(Resource, float, float, float), (double customers, double sellers)> sellersAround = new Dictionary<(Resource, float, float, float), (double, double)>();
 
         public IReadOnlyList<CompanyRecord> Records => records;
         public uint RefreshedFrame { get; private set; }
@@ -67,10 +73,24 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate() { }
 
+        // Records belong to the city they were read from; the next one is read afresh.
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            Forget();
+            RefreshedFrame = 0;
+        }
+
+        private void Forget()
+        {
+            records.Clear(); transport.Clear(); byPrefab.Clear(); byOutput.Clear(); bySector.Clear(); citySales.Clear();
+            cityHouseholds = null; around.Clear(); sellersAround.Clear();
+        }
+
         public void Refresh(uint frame)
         {
             var em = EntityManager;
-            records.Clear(); transport.Clear(); byPrefab.Clear(); byOutput.Clear(); bySector.Clear(); citySales.Clear();
+            Forget();
             var prefabSums = new Dictionary<Entity, Profile>();
             var outputSums = new Dictionary<(Resource, bool), Profile>();
             var sectorSums = new Dictionary<bool, Profile>();
@@ -193,22 +213,33 @@ namespace SpatialDemand.Mod
             double expected = double.NaN;
             if (commercial)
             {
-                double nearbyCustomers = 0, nearbySellers = 0;
-                foreach (var r in records)
+                if (!sellersAround.TryGetValue((output, x, z, radius), out var sellers))
                 {
-                    if (!r.Commercial || r.Output != output) continue;
-                    double dx = r.X - x, dz = r.Z - z;
-                    double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
-                    if (w <= 0) continue;
-                    nearbyCustomers += w * r.Customers; nearbySellers += w;
+                    foreach (var r in records)
+                    {
+                        if (!r.Commercial || r.Output != output) continue;
+                        double dx = r.X - x, dz = r.Z - z;
+                        double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                        if (w <= 0) continue;
+                        sellers.customers += w * r.Customers; sellers.sellers += w;
+                    }
+                    sellersAround[(output, x, z, radius)] = sellers;
                 }
-                var homes = Nearby.Around(sites.Values, SiteUse.Residential, x, z, radius);
-                var shops = Nearby.Around(sites.Values, SiteUse.Commercial, x, z, radius);
-                double cityHouseholds = 0;
-                foreach (var s in sites) if (s.Key.use == SiteUse.Residential) cityHouseholds += s.Value.Occupied;
+                if (!around.TryGetValue((x, z, radius), out var place))
+                {
+                    place = (Nearby.Around(sites.Values, SiteUse.Residential, x, z, radius).Occupied,
+                             Nearby.Around(sites.Values, SiteUse.Commercial, x, z, radius).UnderConstruction);
+                    around[(x, z, radius)] = place;
+                }
+                if (cityHouseholds == null)
+                {
+                    double households = 0;
+                    foreach (var s in sites) if (s.Key.use == SiteUse.Residential) households += s.Value.Occupied;
+                    cityHouseholds = households;
+                }
                 citySales.TryGetValue(output, out var sales);
-                double perHousehold = cityHouseholds > 0 ? sales.customers / cityHouseholds : 0;
-                expected = Commerce.ExpectedCustomers(nearbyCustomers, nearbySellers, homes.Occupied, perHousehold, shops.UnderConstruction);
+                double perHousehold = cityHouseholds.Value > 0 ? sales.customers / cityHouseholds.Value : 0;
+                expected = Commerce.ExpectedCustomers(sellers.customers, sellers.sellers, place.homes, perHousehold, place.shopSpaceBuilding);
                 // Money per customer from the game's own figures for sellers of this product.
                 if (sales.customers > 0) revenue = expected * sales.income / sales.customers;
             }
