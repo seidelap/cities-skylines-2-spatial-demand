@@ -138,43 +138,50 @@ namespace SpatialDemand.Mod
             var positions = new Dictionary<Entity, float3>();
             for (int i = 0; i < all.Length; i++) positions[all[i]] = MathUtilsMid(curves[i]);
             var gone = streets.Where(s => !positions.ContainsKey(s.Key)).ToList();
-            // Where streets lay at the last pass, for those that have gone or changed
-            // shape since. The game splits a road by shortening its segment to one piece
-            // and making a new segment for the other, which lies along the old line.
+            // Where every known street lay at the last pass. A new segment lying along
+            // one of those lines is a piece or a replacement of that street, however the
+            // game went about the split: reshaping the old segment, or replacing it.
             var former = new List<(Street street, Colossal.Mathematics.Bezier4x3 line)>();
             foreach (var g in gone) former.Add((g.Value, g.Value.Line));
+            int reshaped = 0;
             for (int i = 0; i < all.Length; i++)
-                if (streets.TryGetValue(all[i], out var before) &&
-                    (math.distancesq(before.Line.a, curves[i].m_Bezier.a) > 1f || math.distancesq(before.Line.d, curves[i].m_Bezier.d) > 1f))
-                    former.Add((before, before.Line));
-            int reshaped = former.Count - gone.Count;
+            {
+                if (!streets.TryGetValue(all[i], out var before)) continue;
+                former.Add((before, before.Line));
+                if (math.distancesq(before.Line.a, curves[i].m_Bezier.a) > 0.01f || math.distancesq(before.Line.d, curves[i].m_Bezier.d) > 0.01f) reshaped++;
+            }
             int kept = 0, inherited = 0, averaged = 0;
             double keptSum = 0;
+            var detail = new List<string>();
             for (int i = 0; i < all.Length; i++)
             {
                 if (streets.TryGetValue(all[i], out var known)) { known.Line = curves[i].m_Bezier; continue; }
                 var here = positions[all[i]];
                 Street? parent = null;
+                float nearest = float.MaxValue;
                 if (seeded)
                 {
-                    float nearest = SameStreetMetres;
                     foreach (var f in former)
                     {
                         float d = Colossal.Mathematics.MathUtils.Distance(f.line.xz, here.xz, out _);
                         if (d < nearest) { nearest = d; parent = f.street; }
                     }
+                    if (nearest >= SameStreetMetres) parent = null;
                 }
                 double start = MarketLandValue.StartFor(!seeded, values[i].m_LandValue, parent?.Value,
                     !seeded || parent != null ? Enumerable.Empty<double>()
                         : streets.Where(s => positions.TryGetValue(s.Key, out var p) && math.distance(p.xz, here.xz) < 300).Select(s => s.Value.Value));
                 if (!seeded) { kept++; keptSum += start; } else if (parent != null) inherited++; else averaged++;
+                if (seeded && detail.Count < 8)
+                    detail.Add($"{all[i].Index}: {math.distance(curves[i].m_Bezier.a.xz, curves[i].m_Bezier.d.xz):F0} m long, {nearest:F0} m from where a street lay, game value {values[i].m_LandValue:F1} -> {start:F1}");
                 streets[all[i]] = new Street { Value = start, EmptyDays = parent?.EmptyDays ?? 0, LastStep = frame, Line = curves[i].m_Bezier };
             }
             foreach (var g in gone) streets.Remove(g.Key);
             if (!seeded)
                 Mod.Log.Info($"market-land-value first sight of this city: {kept} segments keep their own values, average {(kept > 0 ? keptSum / kept : 0):F2}");
-            else if (inherited + averaged > 0)
-                Mod.Log.Info($"market-land-value new segments: {inherited} kept the value of the street they were part of, {averaged} started at their neighbours' average; {gone.Count} segments gone, {reshaped} reshaped");
+            else if (inherited + averaged > 0 || gone.Count > 0 || reshaped > 0)
+                Mod.Log.Info($"market-land-value street changes: {inherited} new segments kept the value of the street they were part of, {averaged} started at their neighbours' average; {gone.Count} segments gone, {reshaped} reshaped" +
+                             (detail.Count > 0 ? "; " + string.Join("; ", detail) : ""));
             seeded = true;
 
             if (apply) TakeOwnership(all);
