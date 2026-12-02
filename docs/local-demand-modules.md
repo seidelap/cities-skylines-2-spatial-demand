@@ -163,6 +163,45 @@ wage the game reads, for the reason in the table.
   wealth, population, workplaces, building level, and vacant against occupied
   buildings and suitability per zone type.
 
+### Built in 0.10
+
+| Addition | Modules | Setting | What it changes |
+|---|---|---|---|
+| Business quotes by the game's accounts | `BusinessBook`, `SalesMeterSystem`; the ledger in the core | Off / Observe / Apply | Nothing in the game by itself. On Apply a quote counts money by the rules the game settles accounts with instead of from the game's company statistics, so it changes what business sites, company entry, construction and market land value decide |
+| Prediction check | `PredictionCheckSystem` | Off / Observe | Nothing. It reads every company's money each simulation frame and logs predictions beside results four times a game day |
+
+- **Why.** The game's company statistics are its own estimate, not its ledger: income
+  there is what the staff could make or serve, and input cost has no transport in it.
+  The old quote also counted a buyer's recorded transport as a cost, though the game
+  never bills the buyer's own trip.
+- **A shop's revenue.** Units times the retail price plus the shop's recorded stocking
+  cost, times the game's price factor for how busy the shop is. Purchases made by
+  people who stop on another trip are settled by the game at the producer price, with
+  no factor; their share is worked out from what shops take per unit.
+- **Units a shop sells.** Measured from the falls in its stock, because the game
+  records customers but not units, and sells from stock whatever its staff could
+  serve.
+- **Inputs.** Producer price plus only what the seller adds on top: nothing from a
+  factory or extractor, something from a warehouse or an outside connection.
+- **Other costs.** Wages with commuters at their own rate, the renter's share of the
+  building's upkeep, city fees by what occupied buildings of the sector pay, and tax
+  at the product's rate on what the game taxes.
+- **Output.** At the efficiency that occupied company buildings around the site get
+  from the place itself, leaving out the factors that belong to a company's own staff
+  and stock.
+- **Staffing, changed in 0.10.2.** The supply of workers is everyone working at a job
+  level plus those out of work, and the competition is every job at that level, so a
+  new workplace is expected to hold about the share of its jobs that the city's
+  workplaces hold. Counting only people out of work predicted about 1 worker where
+  companies had 4 to 11 within a day.
+- **Rent bids, changed in 0.10.2.** While quotes follow the game's accounts, a
+  business's bid for premises also stops at what it has left before rent, and company
+  entry only brings in a company that would have money left after rent. Measured only
+  against its kind's usual margin, the bid rose as rents rose.
+- **Left out.** The mod's own local wage premium, which is a real cost to a company;
+  the game's efficiency penalty for missing staff; tax on a shop is taken on units
+  served, where the game taxes the service its staff produce.
+
 ## Downstream effects of each thing the mod writes
 
 ### Rent request

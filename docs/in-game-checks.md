@@ -259,6 +259,64 @@ outcomes over time.
 Seen and not fixed: under construction past the bars, a lot the game keeps proposing
 with different building types logs a rejection line for each type, several a second.
 
+## Version 0.10 — quotes by the game's accounts, and the prediction check
+
+What exists: business quotes that follow the game's accounts (Off / Observe / Apply),
+a meter of what shops sell, and the prediction check (Off / Observe).
+
+Results, 2 December 2026, game 1.7.0f1, on the Pittston city with new residential,
+commercial, industrial and office lots zoned, every capability on Apply and the check
+on Observe. Land value and wage checks ran 16 times a game day, the test pace. Three
+runs of 0.7 to 1.5 game days, each from the previous run's autosave.
+
+- **Build:** 0 warnings and 0 errors; 91 of 91 core tests passed. The mod also
+  compiles on the Mac against the game's libraries, which catches compile errors
+  before the VM.
+- **0.10.0, first run.** Wages, rent, upkeep, fees and tax came to 97–109% of
+  predicted. Shops took about three times the predicted revenue, because the quote
+  held sales to what the staff could serve. Purchases and industry sales arrive in
+  truckloads, so money alone could not be compared in under a day.
+- **0.10.1, 1.4 days,** with shop sales measured and stock counted:
+  - Industry, 16 companies: revenue 93% of predicted, inputs 92%, other costs 100%.
+  - Shops, 18: revenue 78%, inputs 99%, other costs 93%.
+  - Three companies the mod placed had 4 of 6, 11 of 17 and 8 of 16 jobs filled where
+    about 1 each was predicted.
+  - Industrial rent went from about 4,500 to about 14,000 a company; industry was
+    losing 88,000 a day.
+- **0.10.2, 1.2 to 1.5 days,** with the staffing, passing-purchase and rent-bid changes:
+  - Shops, 18: revenue 101% of predicted (271,791 against 273,151 received), inputs
+    98%, other costs 110%. The share sold in passing came out at 17%.
+  - Industry, 16: revenue 107%, inputs 68%, other costs 103%.
+  - Offices: one company, too few to say.
+  - Three placed companies followed over a quarter day: revenue 95% of predicted,
+    costs 98%, left after everything −23,502 predicted against −26,000 measured;
+    staff 14 predicted, 21 actual.
+- **Buildings the construction gate let through** (first run): 16 home buildings and
+  15 business premises, all filled within half a game day.
+- **Exit:** no errors from the mod in any run.
+
+Seen and not fixed:
+
+- **Costs rise until business loses money.** Land value on built streets went from
+  about 10 to about 250 over the three runs and was still rising, more slowly after
+  0.10.2. Industrial rent reached about 20,000 a company against 12,700 in wages.
+  Local wage premiums averaged 32% and were still climbing, with almost nobody out of
+  work. Shops were losing about 50,000 a day and industry about 125,000; 2 of 5 placed
+  companies were gone within a day and a half. The test lots put homes and industry
+  on the same streets, and a home's bid is the income of the richest household that
+  would take it.
+- The other-costs figure runs 3–10% over predicted, about the size of the local wage
+  premium, which the quote does not count.
+- Industry inputs swing between runs (92%, 68%) even with stock counted.
+- Tax on shops: 24,861 predicted against the game's 16,096 before the passing share
+  was counted, 10,024 against 15,904 after.
+
+Not checked: the move-in projection against where households moved (no home was free
+when the check ran); buildings the gate turned down (they are never built under
+Apply); the predicted fill rent for homes (it sat at its cap); company entry (no
+premise stood empty long enough); extractors; a large or congested city; the intended
+pace of one land value and wage check a game day.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
