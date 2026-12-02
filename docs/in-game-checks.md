@@ -369,6 +369,31 @@ arose); whether a priced-out building decays to abandoned; whether a proposal tu
 down on a held street blocks building elsewhere; the intended pace of one check a
 game day; a larger city with shops along residential streets.
 
+## Version 0.12 — street averaging, household bids by cost: homes broken
+
+**Do not run 0.12.0 or 0.12.1 with market land value on Apply.** The household
+spending estimate is wrong and pulls every home street down.
+
+Results, 2 December 2026, game 1.7.0f1, a few minutes of 0.12.1 on the same city.
+
+- **Build:** 0 warnings and 0 errors; 100 of 100 core tests passed.
+- **Household census** (new in the prediction check), 194 households, 393 residents,
+  188 in work, per game day:
+  - Income after tax 492,470. Wages before tax: 337,900 from company jobs, 12,400
+    from city jobs, none from outside.
+  - Rent 87,485 (18% of income) and home bills 51,560 (10%).
+  - Money and goods held in all: 291,610. Middle household: 1,464. No household at
+    or above 5,000.
+  - Shopping by the game's consumption rule: 5,740,155, about twelve times income.
+- **The fault.** The rule gives what a household would consume if it could keep
+  restocking, not what it spends; households run out of money first. Counted as a
+  cost it left every household nothing, so no home had a bid and every occupied home
+  pulled its street down.
+- **First land value check:** 28 streets down, 1 up; average pull −0.53; one street
+  with one empty home already at 0. The game was stopped there.
+- **Not checked:** the averaging rule for businesses over any length of time, the
+  turn-away log, and anything about homes.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
