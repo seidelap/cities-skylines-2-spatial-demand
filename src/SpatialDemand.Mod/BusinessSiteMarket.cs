@@ -203,10 +203,17 @@ namespace SpatialDemand.Mod
         {
             place.Rent = 0;
             var bids = new List<(double, double)>();
+            // A bid is the rent that leaves the business as well off as at its best other
+            // site, or as its kind is now. Where the quote follows the game's accounts the
+            // bid also stops at what the business would have left before rent: without
+            // that, a kind that is losing money keeps "bidding" as its losses grow, and
+            // market land value ratchets rents up until companies fail.
+            static (double, double) Bid(BusinessBook.Explained q, double other) =>
+                q.Basis.HasValue ? (Math.Min(q.GrossAdvantage - Math.Max(0, other), q.Quote.Gross), 0) : (q.GrossAdvantage, other);
             foreach (var seeker in view.Seekers)
             {
                 if (!Allows(property, seeker) || !TryQuote(view, seeker, place, out var q)) continue;
-                bids.Add((q.GrossAdvantage, BestOtherMargin(view, seeker, exclude)));
+                bids.Add(Bid(q, BestOtherMargin(view, seeker, exclude)));
             }
             // While company entry is applied, a vacant premise also draws the types the
             // city already has, whether or not one is seeking now. Without this nothing
@@ -217,7 +224,7 @@ namespace SpatialDemand.Mod
                 {
                     if (!Allows(property, entrant) || !TryQuote(view, entrant, place, out var q)) continue;
                     if (q.ProfileSource != "same type" && q.ProfileSource != "same product") continue;
-                    bids.Add((q.GrossAdvantage, 0));
+                    bids.Add(Bid(q, 0));
                 }
             bidders = bids.Count;
             return SiteMatching.FillPrice(bids);

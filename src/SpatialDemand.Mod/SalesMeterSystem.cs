@@ -26,6 +26,11 @@ namespace SpatialDemand.Mod
             public int Stock;
             public uint Since, Last;
             public double Sold;
+            // Units and money on the readings where both moved, for takings per unit;
+            // and the shop's price factor added up over every reading.
+            public int Money;
+            public double MatchedUnits, Takings, FactorSum;
+            public int Readings;
         }
 
         private const int Every = 64;
@@ -70,10 +75,25 @@ namespace SpatialDemand.Mod
                 if (!em.HasComponent<IndustrialProcessData>(prefab)) continue;
                 var output = em.GetComponentData<IndustrialProcessData>(prefab).m_Output.m_Resource;
                 if (output == Resource.NoResource) continue;
-                int stock = EconomyUtils.GetResources(output, em.GetBuffer<Game.Economy.Resources>(shop, true));
-                if (!meters.TryGetValue(shop, out var m)) { meters[shop] = new Meter { Stock = stock, Since = frame, Last = frame }; continue; }
-                if (stock < m.Stock) m.Sold += m.Stock - stock;
-                m.Stock = stock;
+                var held = em.GetBuffer<Game.Economy.Resources>(shop, true);
+                int stock = EconomyUtils.GetResources(output, held);
+                int money = EconomyUtils.GetResources(Resource.Money, held);
+                if (!meters.TryGetValue(shop, out var m)) { meters[shop] = new Meter { Stock = stock, Money = money, Since = frame, Last = frame }; continue; }
+                if (stock < m.Stock)
+                {
+                    m.Sold += m.Stock - stock;
+                    if (money > m.Money) { m.MatchedUnits += m.Stock - stock; m.Takings += money - m.Money; }
+                }
+                if (em.HasComponent<ServiceCompanyData>(prefab))
+                {
+                    int most = em.GetComponentData<ServiceCompanyData>(prefab).m_MaxService;
+                    if (most > 0)
+                    {
+                        m.FactorSum += EconomyUtils.GetServicePriceMultiplier(em.GetComponentData<ServiceAvailable>(shop).m_ServiceAvailable, most);
+                        m.Readings++;
+                    }
+                }
+                m.Stock = stock; m.Money = money;
                 m.Last = frame;
             }
             if ((frame & 4095) < Every)
@@ -88,5 +108,14 @@ namespace SpatialDemand.Mod
             uint age = unchecked(m.Last - m.Since);
             return age >= Enough ? m.Sold * GameReads.FramesPerDay / age : (double?)null;
         }
+
+        // Money a shop took per unit sold, on the readings where a sale showed in both
+        // its stock and its money. Null until it has sold something while watched.
+        public double? TakingsPerUnit(Entity shop) =>
+            meters.TryGetValue(shop, out var m) && unchecked(m.Last - m.Since) >= Enough && m.MatchedUnits > 0 ? m.Takings / m.MatchedUnits : (double?)null;
+
+        // The shop's price factor averaged over the time it was watched.
+        public double? AverageFactor(Entity shop) =>
+            meters.TryGetValue(shop, out var m) && unchecked(m.Last - m.Since) >= Enough && m.Readings > 0 ? m.FactorSum / m.Readings : (double?)null;
     }
 }

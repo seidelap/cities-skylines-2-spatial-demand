@@ -57,6 +57,21 @@ internal static class LedgerTests
             Near(0.10 * 20 * 100, q.Tax);
         });
 
+        test("units bought in passing sell at the producer price and are not taxed as service", () =>
+        {
+            var b = new LedgerBasis
+            {
+                Shop = true, Resells = true, Units = 100, Capacity = 200, ProducerPrice = 50, RetailMarkup = 20, PriceFactor = 1.2, OwnAddOn = 5,
+                PassingShare = 0.25, InputPerUnit = 50, TaxPercent = 10,
+            };
+            var q = Ledger.Day(b);
+            Near(75 * 75 * 1.2 + 25 * 55, q.Revenue);
+            Near(0.10 * 20 * 75, q.Tax);
+            Near(0.25, Ledger.PassingShare(75 * 0.75 * 1.2 + 55 * 0.25, 75 * 1.2, 55), 1e-9);
+            Near(0, Ledger.PassingShare(100, 90, 55));
+            Near(1, Ledger.PassingShare(40, 90, 55));
+        });
+
         test("a shop that makes its product is taxed on the markup and on what it makes", () =>
         {
             var b = new LedgerBasis

@@ -42,6 +42,8 @@ namespace SpatialDemand.Mod
 
         public readonly double[] Pool = new double[Staffing.Levels];
         public readonly double[] FreeJobs = new double[Staffing.Levels];
+        // People in work now, by the level of the job they hold.
+        public readonly double[] Employed = new double[Staffing.Levels];
         public double CommuterRoom { get; private set; }
         public double AverageReachLow { get; private set; }
         public double AverageReachHigh { get; private set; }
@@ -88,6 +90,7 @@ namespace SpatialDemand.Mod
             cache.Clear();
             Array.Clear(Pool, 0, Pool.Length);
             Array.Clear(FreeJobs, 0, FreeJobs.Length);
+            Array.Clear(Employed, 0, Employed.Length);
             using (var people = jobless.ToEntityArray(Allocator.Temp))
                 foreach (var person in people)
                 {
@@ -109,6 +112,9 @@ namespace SpatialDemand.Mod
             using (var places = providers.ToEntityArray(Allocator.Temp))
                 foreach (var place in places)
                 {
+                    if (em.HasBuffer<Employee>(place))
+                        foreach (var employee in em.GetBuffer<Employee>(place, true))
+                            Employed[Math.Min(Staffing.Levels - 1, (int)employee.m_Level)]++;
                     var site = em.HasComponent<PropertyRenter>(place) ? em.GetComponentData<PropertyRenter>(place).m_Property : place;
                     if (site == Entity.Null || !em.HasComponent<Building>(site)) continue;
                     var building = em.GetComponentData<Building>(site);
@@ -207,9 +213,18 @@ namespace SpatialDemand.Mod
                 for (int i = 0; i < Staffing.Levels; i++) p.JobsByLevel[i] = mix[i];
                 Reach(edge, curvePosition, out double low, out double high);
                 p.ReachLow = low; p.ReachHigh = high;
+                // A day or so in, a new workplace holds about the share of its jobs that
+                // the city's workplaces hold of theirs: the game's job search evens out
+                // how full workplaces are, and new residents keep arriving. So the supply
+                // is everyone working at a level or out of work with that education, and
+                // the competition is every job at that level, filled or free. Counting
+                // only people out of work at the moment predicted almost no staff.
+                var supply = new double[Staffing.Levels];
+                var jobsElsewhere = new double[Staffing.Levels];
+                for (int i = 0; i < Staffing.Levels; i++) { supply[i] = Pool[i] + Employed[i]; jobsElsewhere[i] = Employed[i] + FreeJobs[i]; }
                 p.Filled = Staffing.Fill(new StaffingInputs
                 {
-                    Jobs = p.JobsByLevel, Pool = Pool, CompetingJobs = FreeJobs, CommuterRoom = CommuterRoom,
+                    Jobs = p.JobsByLevel, Pool = supply, CompetingJobs = jobsElsewhere, CommuterRoom = CommuterRoom,
                     // The game counts education 0 and 1 as less educated, 2 and above as educated.
                     Reach = new[] { low, low, high, high, high },
                 });

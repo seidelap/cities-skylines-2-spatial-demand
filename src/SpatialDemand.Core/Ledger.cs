@@ -20,6 +20,10 @@ namespace SpatialDemand.Core
         public double PriceFactor;
         // A reselling shop adds its recorded stocking cost to what the customer pays.
         public double OwnAddOn;
+        // The share of a shop's units bought by people who stopped on another trip. The
+        // game settles those at the producer price, with no retail mark-up, no price
+        // factor and no use of the shop's service.
+        public double PassingShare;
         // Inputs for one unit of output at producer prices, and the add-on the sellers
         // of those inputs charge on top. A buyer's own trip is never billed.
         public double InputPerUnit, InputAddOnPerUnit;
@@ -62,13 +66,31 @@ namespace SpatialDemand.Core
         {
             double made = b.Shop && b.Resells ? 0
                 : Math.Max(0, ((b.Shop ? b.ProducerPrice + b.RetailMarkup : b.ProducerPrice) - b.InputPerUnit) * b.Capacity - b.FormulaWages);
-            return (b.Shop ? Math.Max(0, b.RetailMarkup * b.Units) : 0) + made;
+            double served = Math.Max(0, (1 - Passing(b)) * b.Units);
+            if (b.Capacity > 0) served = Math.Min(served, b.Capacity);
+            return (b.Shop ? b.RetailMarkup * served : 0) + made;
+        }
+
+        private static double Passing(LedgerBasis b) =>
+            double.IsNaN(b.PassingShare) ? 0 : Math.Min(1, Math.Max(0, b.PassingShare));
+
+        // What share of units must have sold at the producer price for takings per unit
+        // to come out where they did, between the full retail price and the producer price.
+        public static double PassingShare(double takingsPerUnit, double retailPerUnit, double producerPerUnit)
+        {
+            double span = retailPerUnit - producerPerUnit;
+            if (!(span > 0) || double.IsNaN(takingsPerUnit)) return 0;
+            return Math.Min(1, Math.Max(0, (retailPerUnit - takingsPerUnit) / span));
         }
 
         public static SiteQuote Day(LedgerBasis b)
         {
             double units = Math.Max(0, b.Units);
-            double price = b.Shop ? (b.ProducerPrice + b.RetailMarkup + Math.Max(0, b.OwnAddOn)) * b.PriceFactor : b.ProducerPrice;
+            double addOn = Math.Max(0, b.OwnAddOn);
+            double passing = Passing(b);
+            double price = b.Shop
+                ? (1 - passing) * (b.ProducerPrice + b.RetailMarkup + addOn) * b.PriceFactor + passing * (b.ProducerPrice + addOn)
+                : b.ProducerPrice;
             return new SiteQuote
             {
                 Revenue = units * price,

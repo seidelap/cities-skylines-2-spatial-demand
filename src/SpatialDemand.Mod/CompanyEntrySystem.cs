@@ -123,7 +123,10 @@ namespace SpatialDemand.Mod
                     if (!BusinessSiteMarket.Allows(site.Property, seeker)) continue;
                     if (market.TryQuote(view, seeker, site.Place, out var q)) candidates.Add((seeker, q));
                 }
-                int best = CompanyEntry.Best(candidates.Select(c => (c.quote.Advantage, c.quote.ProfileSource == "same type" || c.quote.ProfileSource == "same product")).ToList());
+                // Where the quote follows the game's accounts, a company is only brought in
+                // if it would have money left after rent, not merely do better than its kind.
+                int best = CompanyEntry.Best(candidates.Select(c => (c.quote.Advantage,
+                    (c.quote.ProfileSource == "same type" || c.quote.ProfileSource == "same product") && (!c.quote.Basis.HasValue || c.quote.Quote.Margin > 0))).ToList());
                 if (best < 0)
                 {
                     Mod.Log.Info($"company-entry site={GameReads.Id(site.Building)} empty {(frame - vacantSince[site.Building]) / (double)GameReads.FramesPerDay:F2} days: no type the city has would do better there than its kind does now ({candidates.Count} compatible types)");

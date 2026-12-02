@@ -56,6 +56,8 @@ namespace SpatialDemand.Mod
             public double TaxPaid, Purchases;
             // Units a day the shop was seen to sell, once watched long enough.
             public double? MeasuredUnits;
+            // Money it took per unit sold, as measured.
+            public double? TakingsPerUnit;
         }
 
         // Where a quote is for: a position, its rent, and the building and street there.
@@ -103,6 +105,9 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<Resource, double> cityUnits = new Dictionary<Resource, double>();
         private readonly Dictionary<(Resource, float, float, float), (double units, double sellers)> unitsAround = new Dictionary<(Resource, float, float, float), (double, double)>();
         private readonly Dictionary<bool, (double sum, int count)> meteredFees = new Dictionary<bool, (double, int)>();
+        // For each product, the share of shop units that sold at the producer price.
+        private readonly Dictionary<Resource, double> passingShare = new Dictionary<Resource, double>();
+        private double passingShareAll;
         private readonly List<CompanyRecord> records = new List<CompanyRecord>();
         private readonly Dictionary<Resource, List<Transport>> transport = new Dictionary<Resource, List<Transport>>();
         private readonly Dictionary<Entity, Profile> byPrefab = new Dictionary<Entity, Profile>();
@@ -151,6 +156,7 @@ namespace SpatialDemand.Mod
             cityHouseholds = null; around.Clear(); sellersAround.Clear();
             paid.Clear(); efficiencyAround.Clear();
             cityUnits.Clear(); unitsAround.Clear(); meteredFees.Clear();
+            passingShare.Clear(); passingShareAll = 0;
             staffingReady = false; ledgerReady = false;
         }
 
@@ -245,6 +251,7 @@ namespace SpatialDemand.Mod
                     }
                 }
             }
+            if (ledgerReady) MeasurePassingShare();
             // City sales are complete now, so each company's own margin can be projected.
             for (int i = 0; i < records.Count; i++)
             {
@@ -489,6 +496,28 @@ namespace SpatialDemand.Mod
             return Commerce.ExpectedCustomers(near.units, near.sellers, place.homes, perHousehold, place.shopSpaceBuilding);
         }
 
+        // From the shops that have been watched: takings per unit against the full retail
+        // price and the producer price, for each product and for all shops together.
+        private void MeasurePassingShare()
+        {
+            var sums = new Dictionary<Resource, (double units, double takings, double retail, double producer)>();
+            (double units, double takings, double retail, double producer) all = default;
+            foreach (var r in records)
+            {
+                if (!r.Commercial || !r.MeasuredUnits.HasValue || !r.TakingsPerUnit.HasValue || !(r.MeasuredUnits.Value > 0)) continue;
+                double units = r.MeasuredUnits.Value, producer = Price(r.Output) + r.Basis.OwnAddOn;
+                double retail = (MarketPrice(r.Output) + r.Basis.OwnAddOn) * r.Basis.PriceFactor;
+                sums.TryGetValue(r.Output, out var s);
+                sums[r.Output] = (s.units + units, s.takings + units * r.TakingsPerUnit.Value, s.retail + units * retail, s.producer + units * producer);
+                all = (all.units + units, all.takings + units * r.TakingsPerUnit.Value, all.retail + units * retail, all.producer + units * producer);
+            }
+            foreach (var kv in sums)
+                passingShare[kv.Key] = Ledger.PassingShare(kv.Value.takings / kv.Value.units, kv.Value.retail / kv.Value.units, kv.Value.producer / kv.Value.units);
+            passingShareAll = all.units > 0 ? Ledger.PassingShare(all.takings / all.units, all.retail / all.units, all.producer / all.units) : 0;
+        }
+
+        public double PassingShareOf(Resource output) => passingShare.TryGetValue(output, out double share) ? share : passingShareAll;
+
         private static bool Resells(IndustrialProcessData process) =>
             process.m_Input1.m_Resource == process.m_Output.m_Resource && process.m_Input2.m_Resource == Resource.NoResource &&
             process.m_Input1.m_Amount == process.m_Output.m_Amount;
@@ -627,6 +656,9 @@ namespace SpatialDemand.Mod
             {
                 int most = em.GetComponentData<ServiceCompanyData>(record.Prefab).m_MaxService;
                 if (most > 0) basis.PriceFactor = EconomyUtils.GetServicePriceMultiplier(em.GetComponentData<ServiceAvailable>(company).m_ServiceAvailable, most);
+                // Over the time the shop was watched, where there is that much of it.
+                basis.PriceFactor = sales.AverageFactor(company) ?? basis.PriceFactor;
+                record.TakingsPerUnit = sales.TakingsPerUnit(company);
             }
             if (basis.Resells && em.HasBuffer<TradeCost>(company))
                 basis.OwnAddOn = Math.Max(0, EconomyUtils.GetTradeCost(output, em.GetBuffer<TradeCost>(company, true)).m_BuyCost);
@@ -714,6 +746,7 @@ namespace SpatialDemand.Mod
             (basis.InputPerUnit, basis.InputAddOnPerUnit) = InputsPerUnit(process, addOn1, addOn2);
             basis.ProducerPrice = Price(record.Output);
             basis.RetailMarkup = record.Commercial ? Math.Max(0, MarketPrice(record.Output) - basis.ProducerPrice) : 0;
+            if (record.Commercial) basis.PassingShare = PassingShareOf(record.Output);
             // The game's income figure is output for the day at the price it sells at.
             double price = record.Commercial ? MarketPrice(record.Output) : basis.ProducerPrice;
             double estimate = price > 0 ? record.Income / price : 0;
@@ -744,12 +777,14 @@ namespace SpatialDemand.Mod
             if (commercial)
             {
                 basis.RetailMarkup = Math.Max(0, MarketPrice(output) - basis.ProducerPrice);
+                basis.PassingShare = PassingShareOf(output);
                 double demand = double.IsNaN(demandUnits) ? basis.Capacity : Math.Max(0, demandUnits);
                 // Sales are limited by what customers buy, not by what the staff can
                 // serve: the game sells from stock even with its service used up. Only
                 // the game's own estimate of demand is held to capacity.
                 basis.Units = measured ? demand : Math.Min(demand, basis.Capacity);
-                basis.PriceFactor = Ledger.PriceFactor(basis.Capacity > 0 ? demand / basis.Capacity : 0);
+                // Only what is served uses the shop's service and moves its price factor.
+                basis.PriceFactor = Ledger.PriceFactor(basis.Capacity > 0 ? demand * (1 - basis.PassingShare) / basis.Capacity : 0);
                 // The stocking cost shops of this product record near here, which the
                 // game adds to what their customers pay.
                 if (basis.Resells) basis.OwnAddOn = NearbyTransport(output, place.X, place.Z, radius);

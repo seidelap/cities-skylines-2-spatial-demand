@@ -78,6 +78,7 @@ namespace SpatialDemand.Mod
             public readonly Comparison Made = new Comparison(), Used = new Comparison();
             public double Wages, Rent, Upkeep, Fees, Tax, TaxGame, Dividends, GamePurchases;
             public int Watched;
+            public double Passing;
             public readonly List<string> Examples = new List<string>();
         }
 
@@ -280,7 +281,7 @@ namespace SpatialDemand.Mod
                 double other = q.Wages + q.Rent + q.Upkeep + q.Fees + q.Tax;
                 double otherOut = (t.Out - t.Bought - t.Dividends) * perDay;
                 g.Count++; g.Staff += r.Workers; g.Jobs += r.MaxWorkers; g.Days += age / (double)GameReads.FramesPerDay;
-                g.Efficiency += r.Efficiency; g.PriceFactor += r.Basis.PriceFactor;
+                g.Efficiency += r.Efficiency; g.PriceFactor += r.Basis.PriceFactor; g.Passing += r.Basis.PassingShare;
                 g.Revenue.Add(q.Revenue, t.In * perDay);
                 g.Inputs.Add(q.InputCost, t.Bought * perDay);
                 g.Other.Add(other, otherOut);
@@ -306,7 +307,7 @@ namespace SpatialDemand.Mod
             {
                 var g = kv.Value;
                 Mod.Log.Info($"prediction-check {kv.Key}: {g.Count} companies followed {g.Days / g.Count:F2} days on average, {g.Staff} staff in {g.Jobs} jobs, " +
-                             $"building efficiency {g.Efficiency / g.Count:F2}" + (kv.Key == "shops" ? $", price factor {g.PriceFactor / g.Count:F2}, sales measured at {g.Watched}" : "") + "; per day: " +
+                             $"building efficiency {g.Efficiency / g.Count:F2}" + (kv.Key == "shops" ? $", price factor {g.PriceFactor / g.Count:F2}, sales measured at {g.Watched}, share sold in passing at the producer price {g.Passing / g.Count:P0}" : "") + "; per day: " +
                              $"revenue predicted {g.Revenue.Predicted:F0}, money in {g.Revenue.Actual:F0} ({Share(g.Revenue)}), with stock made counted {g.Made.Actual:F0} ({Share(g.Made)}); " +
                              $"inputs predicted {g.Inputs.Predicted:F0}, money spent buying {g.Inputs.Actual:F0} ({Share(g.Inputs)}), with stock used counted {g.Used.Actual:F0} ({Share(g.Used)}); the game's count for yesterday {g.GamePurchases:F0}; " +
                              $"wages {g.Wages:F0} + rent {g.Rent:F0} + upkeep {g.Upkeep:F0} + fees {g.Fees:F0} + tax {g.Tax:F0} (the game's figure {g.TaxGame:F0}) " +
