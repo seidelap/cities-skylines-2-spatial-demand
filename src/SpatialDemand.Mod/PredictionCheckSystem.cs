@@ -85,7 +85,12 @@ namespace SpatialDemand.Mod
         private const uint ReportEvery = GameReads.FramesPerDay / 4;
         private const int MostCompanies = 800, MostJudged = 400;
 
-        private EntityQuery companies, buildings;
+        private EntityQuery companies, buildings, households;
+        private HouseholdCosts costs = null!;
+        private TaxSystem taxes = null!;
+        // Each household's money and goods at the last census, to see how fast it piles up.
+        private readonly Dictionary<Entity, int> wealthBefore = new Dictionary<Entity, int>();
+        private uint censusFrame;
         private SimulationSystem simulation = null!;
         private BusinessSiteMarket market = null!;
         private HousingProjection housing = null!;
@@ -108,6 +113,13 @@ namespace SpatialDemand.Mod
             market = World.GetOrCreateSystemManaged<BusinessSiteMarket>();
             housing = World.GetOrCreateSystemManaged<HousingProjection>();
             resourceSystem = World.GetOrCreateSystemManaged<ResourceSystem>();
+            costs = World.GetOrCreateSystemManaged<HouseholdCosts>();
+            taxes = World.GetOrCreateSystemManaged<TaxSystem>();
+            households = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Household>(), ComponentType.ReadOnly<PropertyRenter>(), ComponentType.ReadOnly<HouseholdCitizen>(), ComponentType.ReadOnly<Game.Economy.Resources>() },
+                None = new[] { ComponentType.ReadOnly<TouristHousehold>(), ComponentType.ReadOnly<CommuterHousehold>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
             companies = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<PropertyRenter>(), ComponentType.ReadOnly<Game.Economy.Resources>(), ComponentType.ReadOnly<PrefabRef>() },
@@ -126,6 +138,7 @@ namespace SpatialDemand.Mod
         {
             base.OnGamePreload(purpose, mode);
             tracks.Clear(); placed.Clear(); judged.Clear(); forecast = null; lastReport = uint.MaxValue;
+            wealthBefore.Clear();
         }
 
         // A company the mod placed, with the quote it was placed on.
@@ -154,7 +167,7 @@ namespace SpatialDemand.Mod
             {
                 Sample();
                 uint frame = simulation.frameIndex;
-                if (lastReport == uint.MaxValue) { lastReport = frame; return; }
+                if (lastReport == uint.MaxValue) { lastReport = frame; Households(frame); return; }
                 if (unchecked(frame - lastReport) < ReportEvery) return;
                 lastReport = frame;
                 Report(frame);
@@ -257,6 +270,71 @@ namespace SpatialDemand.Mod
             if (book.LedgerReady) { Businesses(frame, book); Placements(frame, book); }
             Buildings(frame, economy);
             Homes(frame, economy);
+            Households(frame);
+        }
+
+        // Where residents' money comes from and goes, per day, and how much piles up.
+        private void Households(uint frame)
+        {
+            EntityManager.CompleteAllTrackedJobs();
+            var em = EntityManager;
+            var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
+            costs.Refresh(frame, economy);
+            var workers = GetComponentLookup<Worker>(true);
+            var citizens = GetComponentLookup<Citizen>(true);
+            var health = GetComponentLookup<HealthProblem>(true);
+            var rates = taxes.GetTaxRates();
+            double income = 0, companyPay = 0, cityPay = 0, outsidePay = 0, rent = 0, bills = 0, spending = 0, held = 0, change = 0;
+            int count = 0, residents = 0, rich = 0, followed = 0, workersIn = 0;
+            var wealths = new List<int>();
+            var now = new Dictionary<Entity, int>();
+            var billsByBuilding = new Dictionary<Entity, double>();
+            double days = censusFrame == 0 ? 0 : unchecked(frame - censusFrame) / (double)GameReads.FramesPerDay;
+            using (var all = households.ToEntityArray(Allocator.Temp))
+                foreach (var household in all)
+                {
+                    var members = em.GetBuffer<HouseholdCitizen>(household, true);
+                    var renter = em.GetComponentData<PropertyRenter>(household);
+                    count++; residents += members.Length;
+                    income += EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates);
+                    for (int i = 0; i < members.Length; i++)
+                    {
+                        var citizen = members[i].m_Citizen;
+                        if (!em.HasComponent<Worker>(citizen)) continue;
+                        var job = em.GetComponentData<Worker>(citizen);
+                        int wage = economy.GetWage(job.m_Level);
+                        workersIn++;
+                        if (em.HasComponent<CompanyData>(job.m_Workplace)) companyPay += wage;
+                        else if (em.HasComponent<Game.Objects.OutsideConnection>(job.m_Workplace)) outsidePay += wage;
+                        else cityPay += wage;
+                    }
+                    rent += renter.m_Rent;
+                    var home = renter.m_Property;
+                    if (home != Entity.Null && em.HasComponent<PrefabRef>(home))
+                    {
+                        if (!billsByBuilding.TryGetValue(home, out double b))
+                            billsByBuilding[home] = b = costs.HomeBills(home, em.GetComponentData<PrefabRef>(home).m_Prefab, economy);
+                        bills += b;
+                    }
+                    spending += costs.Spending(household, economy);
+                    int wealth = EconomyUtils.GetHouseholdTotalWealth(em.GetComponentData<Household>(household), em.GetBuffer<Game.Economy.Resources>(household, true));
+                    held += wealth; wealths.Add(wealth); now[household] = wealth;
+                    if (wealth >= 5000) rich++;
+                    if (wealthBefore.TryGetValue(household, out int before) && days > 0) { change += (wealth - before) / days; followed++; }
+                }
+            wealthBefore.Clear();
+            foreach (var kv in now) wealthBefore[kv.Key] = kv.Value;
+            censusFrame = frame;
+            if (count == 0) return;
+            wealths.Sort();
+            double allowances = Math.Max(0, income - companyPay - cityPay - outsidePay);
+            Mod.Log.Info($"prediction-check households: {count} households, {residents} residents, {workersIn} in work; per day: income after tax {income:F0} " +
+                         $"(wages before tax from company jobs {companyPay:F0}, city jobs {cityPay:F0}, jobs outside {outsidePay:F0}); " +
+                         $"shopping by the game's rule {costs.ShoppingByRule:F0}, shops took {costs.ShopTakings:F0}, all spending apart from rent and home bills {spending:F0}, " +
+                         $"rent {rent:F0}, home bills {bills:F0}; income left after those {income - spending - rent - bills:F0}; " +
+                         $"money and goods held {held:F0} in all, middle household {wealths[wealths.Count / 2]}, " +
+                         $"{rich} of {count} at or above 5000, where the game stops raising consumption with wealth" +
+                         (followed > 0 ? $"; held changed by {change:F0} a day across {followed} households followed {days:F2} days" : ""));
         }
 
         private string KindOf(BusinessBook.CompanyRecord r)
