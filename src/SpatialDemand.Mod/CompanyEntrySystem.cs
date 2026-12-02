@@ -139,7 +139,8 @@ namespace SpatialDemand.Mod
                              $"citywide demand for {output}: {citywide}; {(apply ? (capped ? "daily cap reached, waiting" : "creating it") : "observe only")}");
                 if (!apply || capped) continue;
                 var archetype = em.GetComponentData<ArchetypeData>(chosen.Prefab).m_Archetype;
-                var company = em.CreateEntity(archetype);
+                Entity company;
+                using (var made = em.CreateEntity(archetype, 1, Allocator.Temp)) company = made[0];
                 em.SetComponentData(company, new PrefabRef { m_Prefab = chosen.Prefab });
                 if (em.HasComponent<PropertySeeker>(company)) em.SetComponentEnabled<PropertySeeker>(company, false);
                 var queue = processing.GetRentActionQueue(out var deps);
