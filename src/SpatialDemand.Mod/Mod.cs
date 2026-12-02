@@ -50,13 +50,15 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAt<LocalWageSystem>(SystemUpdatePhase.GameSimulation);
             // Diagnostic for the staffing projection used in business quotes.
             updateSystem.UpdateAt<StaffingDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
+            // Shared service that watches shops' stock to measure what they sell.
+            updateSystem.UpdateAt<SalesMeterSystem>(SystemUpdatePhase.GameSimulation);
             // Diagnostic: predictions against results (Off / Observe).
             updateSystem.UpdateAt<PredictionCheckSystem>(SystemUpdatePhase.GameSimulation);
             // Diagnostic: site records (Off / Observe).
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
 
             var s = Settings;
-            Log.Info($"Spatial Demand 0.10.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+            Log.Info($"Spatial Demand 0.10.1: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
                      $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages}, staffing in quotes {s.StaffingInQuotes}, quotes by the game's accounts {s.LedgerQuotes}, local demand view {s.LocalDemandView}, site records {s.SiteRecords}, prediction check {s.PredictionCheck}.");
         }

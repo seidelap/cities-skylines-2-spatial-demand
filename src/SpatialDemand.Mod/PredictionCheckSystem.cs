@@ -41,6 +41,8 @@ namespace SpatialDemand.Mod
             public int Money, BuyCounter;
             public uint Since;
             public double In, Out, Bought, Dividends;
+            // Stock held when tracking began, valued at producer prices.
+            public double InputStock, OutputStock;
         }
 
         private sealed class Placed
@@ -71,7 +73,11 @@ namespace SpatialDemand.Mod
             public int Count, Staff, Jobs;
             public double Days, Efficiency, PriceFactor;
             public readonly Comparison Revenue = new Comparison(), Inputs = new Comparison(), Other = new Comparison(), Net = new Comparison();
-            public double Wages, Rent, Upkeep, Fees, FeesByType, Tax, TaxGame, Dividends, GamePurchases;
+            // Revenue and inputs with the change in stock counted: what was made or
+            // used, whenever the money for it moves.
+            public readonly Comparison Made = new Comparison(), Used = new Comparison();
+            public double Wages, Rent, Upkeep, Fees, Tax, TaxGame, Dividends, GamePurchases;
+            public int Watched;
             public readonly List<string> Examples = new List<string>();
         }
 
@@ -174,7 +180,11 @@ namespace SpatialDemand.Mod
                 int counter = em.HasComponent<CompanyStatisticData>(company) ? em.GetComponentData<CompanyStatisticData>(company).m_CurrentCostOfBuyingResources : 0;
                 if (!tracks.TryGetValue(company, out var t))
                 {
-                    if (tracks.Count < MostCompanies) tracks[company] = new Track { Money = money, BuyCounter = counter, Since = frame };
+                    if (tracks.Count < MostCompanies)
+                    {
+                        var (inputs, outputs) = StockOf(company);
+                        tracks[company] = new Track { Money = money, BuyCounter = counter, Since = frame, InputStock = inputs, OutputStock = outputs };
+                    }
                     continue;
                 }
                 int delta = money - t.Money;
@@ -200,6 +210,38 @@ namespace SpatialDemand.Mod
             }
             if (tracks.Count > 0 && (frame & 4095) == 0)
                 foreach (var gone in tracks.Keys.Where(c => !em.Exists(c)).ToList()) tracks.Remove(gone);
+        }
+
+        // A company's stock of what it uses and, if it is not a shop, of what it makes:
+        // held, plus goods bought and on their way in, plus goods sent out and not yet
+        // paid for. A shop's product counts as what it uses.
+        private (double inputs, double outputs) StockOf(Entity company)
+        {
+            var em = EntityManager;
+            var prefab = em.GetComponentData<PrefabRef>(company).m_Prefab;
+            if (!em.HasComponent<IndustrialProcessData>(prefab)) return (0, 0);
+            var process = em.GetComponentData<IndustrialProcessData>(prefab);
+            bool shop = em.HasComponent<ServiceAvailable>(company);
+            var held = em.GetBuffer<Game.Economy.Resources>(company, true);
+            double In(Resource r)
+            {
+                if (r == Resource.NoResource) return 0;
+                double units = EconomyUtils.GetResources(r, held);
+                if (em.HasBuffer<CurrentTrading>(company))
+                    foreach (var t in em.GetBuffer<CurrentTrading>(company, true))
+                        if (t.m_TradingResource == r && t.m_TradingResourceAmount > 0) units += t.m_TradingResourceAmount;
+                return units * market.Book.Price(r);
+            }
+            var in1 = process.m_Input1.m_Resource;
+            var in2 = process.m_Input2.m_Resource;
+            var made = process.m_Output.m_Resource;
+            double inputs = In(in1) + (in2 == in1 ? 0 : In(in2));
+            if (shop || made == Resource.NoResource || made == in1 || made == in2) return (inputs, 0);
+            double output = EconomyUtils.GetResources(made, held);
+            if (em.HasBuffer<CurrentTrading>(company))
+                foreach (var t in em.GetBuffer<CurrentTrading>(company, true))
+                    if (t.m_TradingResource == made && t.m_TradingResourceAmount < 0) output -= t.m_TradingResourceAmount;
+            return (inputs, output * market.Book.Price(made));
         }
 
         private static string Share(Comparison c) => double.IsNaN(c.Ratio) ? "n/a" : c.Ratio.ToString("P0");
@@ -242,8 +284,14 @@ namespace SpatialDemand.Mod
                 g.Revenue.Add(q.Revenue, t.In * perDay);
                 g.Inputs.Add(q.InputCost, t.Bought * perDay);
                 g.Other.Add(other, otherOut);
-                g.Net.Add(q.Margin, (t.In - t.Out + t.Dividends) * perDay);
-                g.Wages += q.Wages; g.Rent += q.Rent; g.Upkeep += q.Upkeep; g.Fees += q.Fees; g.FeesByType += r.FeesByType;
+                var (inputStock, outputStock) = StockOf(r.Entity);
+                double made = (t.In + outputStock - t.OutputStock) * perDay;
+                double used = (t.Bought - (inputStock - t.InputStock)) * perDay;
+                g.Made.Add(q.Revenue, made);
+                g.Used.Add(q.InputCost, used);
+                g.Net.Add(q.Margin, made - used - otherOut);
+                if (r.MeasuredUnits.HasValue) g.Watched++;
+                g.Wages += q.Wages; g.Rent += q.Rent; g.Upkeep += q.Upkeep; g.Fees += q.Fees;
                 g.Tax += q.Tax; g.TaxGame += r.TaxPaid; g.Dividends += t.Dividends * perDay; g.GamePurchases += r.Purchases;
                 if (g.Examples.Count < 2)
                     g.Examples.Add($"{r.Output} company={GameReads.Id(r.Entity)}, {r.Workers} staff of {r.MaxWorkers} jobs, efficiency {r.Efficiency:F2}" +
@@ -251,17 +299,17 @@ namespace SpatialDemand.Mod
                                    $", {r.Basis.Units:F0} units a day: revenue predicted {q.Revenue:F0}, received {t.In * perDay:F0}; inputs predicted {q.InputCost:F0} " +
                                    $"({r.Basis.InputPerUnit:F1} + {r.Basis.InputAddOnPerUnit:F1} a unit), paid {t.Bought * perDay:F0}; " +
                                    $"wages {q.Wages:F0}, rent {q.Rent:F0}, upkeep {q.Upkeep:F0}, fees {q.Fees:F0}, tax {q.Tax:F0} together {other:F0}, other money out {otherOut:F0}; " +
-                                   $"payout to workers {t.Dividends * perDay:F0}; left predicted {q.Margin:F0}, measured {(t.In - t.Out + t.Dividends) * perDay:F0}");
+                                   $"payout to workers {t.Dividends * perDay:F0}; with stock counted: revenue {made:F0}, inputs {used:F0}, left predicted {q.Margin:F0}, measured {made - used - otherOut:F0}");
             }
             if (groups.Count == 0) { Mod.Log.Info("prediction-check businesses: none tracked for a quarter day yet"); return; }
             foreach (var kv in groups.OrderBy(k => k.Key))
             {
                 var g = kv.Value;
                 Mod.Log.Info($"prediction-check {kv.Key}: {g.Count} companies followed {g.Days / g.Count:F2} days on average, {g.Staff} staff in {g.Jobs} jobs, " +
-                             $"building efficiency {g.Efficiency / g.Count:F2}" + (kv.Key == "shops" ? $", price factor {g.PriceFactor / g.Count:F2}" : "") + "; per day: " +
-                             $"revenue predicted {g.Revenue.Predicted:F0}, received {g.Revenue.Actual:F0} ({Share(g.Revenue)}); " +
-                             $"inputs predicted {g.Inputs.Predicted:F0}, paid {g.Inputs.Actual:F0} ({Share(g.Inputs)}; the game's count for yesterday {g.GamePurchases:F0}); " +
-                             $"wages {g.Wages:F0} + rent {g.Rent:F0} + upkeep {g.Upkeep:F0} + fees {g.Fees:F0} (by building type {g.FeesByType:F0}) + tax {g.Tax:F0} (the game's figure {g.TaxGame:F0}) " +
+                             $"building efficiency {g.Efficiency / g.Count:F2}" + (kv.Key == "shops" ? $", price factor {g.PriceFactor / g.Count:F2}, sales measured at {g.Watched}" : "") + "; per day: " +
+                             $"revenue predicted {g.Revenue.Predicted:F0}, money in {g.Revenue.Actual:F0} ({Share(g.Revenue)}), with stock made counted {g.Made.Actual:F0} ({Share(g.Made)}); " +
+                             $"inputs predicted {g.Inputs.Predicted:F0}, money spent buying {g.Inputs.Actual:F0} ({Share(g.Inputs)}), with stock used counted {g.Used.Actual:F0} ({Share(g.Used)}); the game's count for yesterday {g.GamePurchases:F0}; " +
+                             $"wages {g.Wages:F0} + rent {g.Rent:F0} + upkeep {g.Upkeep:F0} + fees {g.Fees:F0} + tax {g.Tax:F0} (the game's figure {g.TaxGame:F0}) " +
                              $"predicted {g.Other.Predicted:F0}, other money out {g.Other.Actual:F0} ({Share(g.Other)}); payout to workers {g.Dividends:F0}; " +
                              $"left after everything predicted {g.Net.Predicted:F0}, measured {g.Net.Actual:F0}");
                 foreach (var line in g.Examples) Mod.Log.Info("  " + line);
@@ -276,6 +324,7 @@ namespace SpatialDemand.Mod
             var byEntity = new Dictionary<Entity, BusinessBook.CompanyRecord>();
             foreach (var r in book.Records) byEntity[r.Entity] = r;
             var revenue = new Comparison(); var net = new Comparison(); var staff = new Comparison(); var costs = new Comparison();
+            var units = new Comparison();
             int there = 0, gone = 0, elsewhere = 0, young = 0, lines = 0;
             foreach (var p in placed)
             {
@@ -289,21 +338,27 @@ namespace SpatialDemand.Mod
                 double perDay = GameReads.FramesPerDay / (double)age;
                 var q = p.Quote.Quote;
                 double predictedCosts = q.InputCost + q.Wages + q.Rent + q.Upkeep + q.Fees + q.Tax;
-                double measuredCosts = (t.Out - t.Dividends) * perDay;
-                revenue.Add(q.Revenue, t.In * perDay);
+                var (inputStock, outputStock) = StockOf(p.Company);
+                double made = (t.In + outputStock - t.OutputStock) * perDay;
+                double used = (t.Bought - (inputStock - t.InputStock)) * perDay;
+                double measuredCosts = used + (t.Out - t.Bought - t.Dividends) * perDay;
+                revenue.Add(q.Revenue, made);
+                if (p.Quote.Basis.HasValue && r.MeasuredUnits.HasValue) units.Add(p.Quote.Basis.Value.Units, r.MeasuredUnits.Value);
                 costs.Add(predictedCosts, measuredCosts);
-                net.Add(q.Margin, (t.In - t.Out + t.Dividends) * perDay);
+                net.Add(q.Margin, made - measuredCosts);
                 if (p.Quote.Staff != null) staff.Add(p.Quote.Staff.Filled.Total, r.Workers);
                 if (lines++ < 12)
                     Mod.Log.Info($"  placed by {p.By}: {(p.Commercial ? "shop" : "company")} {p.Output} company={GameReads.Id(p.Company)}, {age / (double)GameReads.FramesPerDay:F2} days in: " +
                                  (p.Quote.Staff != null ? $"staff predicted {p.Quote.Staff.Filled.Total:F1} of {p.Quote.Staff.Jobs} jobs, now {r.Workers} of {r.MaxWorkers}; " : $"staff now {r.Workers} of {r.MaxWorkers}; ") +
-                                 $"revenue predicted {q.Revenue:F0}, received {t.In * perDay:F0}; costs predicted {predictedCosts:F0} " +
-                                 $"(inputs {q.InputCost:F0}, wages {q.Wages:F0}, rent {q.Rent:F0}, upkeep {q.Upkeep:F0}, fees {q.Fees:F0}, tax {q.Tax:F0}), money out {measuredCosts:F0}; " +
-                                 $"left predicted {q.Margin:F0}, measured {(t.In - t.Out + t.Dividends) * perDay:F0}; by its state now the rules give {(r.HasLedger ? r.Ledger.Margin.ToString("F0") : "n/a")}");
+                                 $"revenue predicted {q.Revenue:F0}, measured {made:F0}; costs predicted {predictedCosts:F0} " +
+                                 $"(inputs {q.InputCost:F0}, wages {q.Wages:F0}, rent {q.Rent:F0}, upkeep {q.Upkeep:F0}, fees {q.Fees:F0}, tax {q.Tax:F0}), measured {measuredCosts:F0}; " +
+                                 $"left predicted {q.Margin:F0}, measured {made - measuredCosts:F0}; by its state now the rules give {(r.HasLedger ? r.Ledger.Margin.ToString("F0") : "n/a")}" +
+                                 (p.Quote.Basis.HasValue && r.MeasuredUnits.HasValue ? $"; units sold predicted {p.Quote.Basis.Value.Units:F0}, seen {r.MeasuredUnits.Value:F0}" : ""));
             }
             Mod.Log.Info($"prediction-check placements: {placed.Count} placed by the mod; {there} still at their site, {elsewhere} not there, {gone} gone, {young} followed under a quarter day; " +
-                         $"of {revenue.Count} followed longer, per day: revenue predicted {revenue.Predicted:F0}, received {revenue.Actual:F0} ({Share(revenue)}); " +
-                         $"costs predicted {costs.Predicted:F0}, money out {costs.Actual:F0} ({Share(costs)}); left predicted {net.Predicted:F0}, measured {net.Actual:F0}; " +
+                         $"of {revenue.Count} followed longer, per day with stock counted: revenue predicted {revenue.Predicted:F0}, measured {revenue.Actual:F0} ({Share(revenue)}); " +
+                         $"costs predicted {costs.Predicted:F0}, measured {costs.Actual:F0} ({Share(costs)}); left predicted {net.Predicted:F0}, measured {net.Actual:F0}; " +
+                         $"shop units predicted {units.Predicted:F0}, seen {units.Actual:F0} ({Share(units)}); " +
                          $"staff predicted {staff.Predicted:F0}, now {staff.Actual:F0} ({Share(staff)})");
         }
 

@@ -54,9 +54,8 @@ namespace SpatialDemand.Mod
             public double FormulaWages;
             // The game's own running figures: tax per day, money spent buying yesterday.
             public double TaxPaid, Purchases;
-            // Fees worked out from the building type instead of its meters, to check
-            // the estimate used for a building that is not occupied yet.
-            public double FeesByType;
+            // Units a day the shop was seen to sell, once watched long enough.
+            public double? MeasuredUnits;
         }
 
         // Where a quote is for: a position, its rent, and the building and street there.
@@ -91,6 +90,7 @@ namespace SpatialDemand.Mod
         private ResourceSystem resourceSystem = null!;
         private LabourMarket labour = null!;
         private CitySystem citySystem = null!;
+        private SalesMeterSystem sales = null!;
         private TaxSystem taxSystem = null!;
         private EconomyParameterData economy;
         private bool staffingReady, ledgerReady;
@@ -98,6 +98,11 @@ namespace SpatialDemand.Mod
         // What sellers charged on top of the price, where buyers of each input are.
         private readonly Dictionary<Resource, List<Transport>> paid = new Dictionary<Resource, List<Transport>>();
         private readonly Dictionary<(bool, float, float, float), double> efficiencyAround = new Dictionary<(bool, float, float, float), double>();
+        // Units sold a day by shops that have been watched, for each product, and the
+        // fees renters of each sector pay by their buildings' meters.
+        private readonly Dictionary<Resource, double> cityUnits = new Dictionary<Resource, double>();
+        private readonly Dictionary<(Resource, float, float, float), (double units, double sellers)> unitsAround = new Dictionary<(Resource, float, float, float), (double, double)>();
+        private readonly Dictionary<bool, (double sum, int count)> meteredFees = new Dictionary<bool, (double, int)>();
         private readonly List<CompanyRecord> records = new List<CompanyRecord>();
         private readonly Dictionary<Resource, List<Transport>> transport = new Dictionary<Resource, List<Transport>>();
         private readonly Dictionary<Entity, Profile> byPrefab = new Dictionary<Entity, Profile>();
@@ -120,6 +125,7 @@ namespace SpatialDemand.Mod
             resourceSystem = World.GetOrCreateSystemManaged<ResourceSystem>();
             labour = World.GetOrCreateSystemManaged<LabourMarket>();
             citySystem = World.GetOrCreateSystemManaged<CitySystem>();
+            sales = World.GetOrCreateSystemManaged<SalesMeterSystem>();
             taxSystem = World.GetOrCreateSystemManaged<TaxSystem>();
             companies = GetEntityQuery(new EntityQueryDesc
             {
@@ -144,6 +150,7 @@ namespace SpatialDemand.Mod
             records.Clear(); transport.Clear(); byPrefab.Clear(); byOutput.Clear(); bySector.Clear(); citySales.Clear();
             cityHouseholds = null; around.Clear(); sellersAround.Clear();
             paid.Clear(); efficiencyAround.Clear();
+            cityUnits.Clear(); unitsAround.Clear(); meteredFees.Clear();
             staffingReady = false; ledgerReady = false;
         }
 
@@ -439,14 +446,47 @@ namespace SpatialDemand.Mod
             bool follow = ledger ?? LedgerMode == CapabilityMode.Apply;
             if (follow && ledgerReady && place.BuildingPrefab != Entity.Null && EntityManager.HasComponent<WorkplaceData>(prefab))
             {
-                // What customers near the site would buy, in units, from the same figures.
-                double demand = commercial && MarketPrice(output) > 0 ? revenue / MarketPrice(output) : double.NaN;
-                var basis = BasisAt(prefab, process, commercial, place, radius, profile, demand, staff);
+                // What customers near the site would buy, in units: from what shops of
+                // this product were seen to sell, else from the game's own figures.
+                double demand = double.NaN;
+                bool measured = false;
+                if (commercial)
+                {
+                    var seen = UnitsExpected(output, x, z, radius, sites);
+                    if (seen.HasValue) { demand = seen.Value; measured = true; }
+                    else if (MarketPrice(output) > 0) demand = revenue / MarketPrice(output);
+                }
+                var basis = BasisAt(prefab, process, commercial, place, radius, profile, demand, measured, staff);
                 result.Quote = Ledger.Day(basis);
                 result.TypicalMargin = profile.LedgerMargin;
                 result.Basis = basis;
             }
             return true;
+        }
+
+        // Units a day a new shop could expect near a place: what nearby shops of the
+        // product sell, or what the homes nearby buy at the city's rate, shared with the
+        // sellers there and the shop space being built. Null until some shop of the
+        // product has been watched long enough. Uses the households counted for the
+        // quote that is being made.
+        private double? UnitsExpected(Resource output, float x, float z, float radius, IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> sites)
+        {
+            if (!cityUnits.TryGetValue(output, out double city) || !(city > 0)) return null;
+            if (!unitsAround.TryGetValue((output, x, z, radius), out var near))
+            {
+                foreach (var r in records)
+                {
+                    if (!r.Commercial || r.Output != output || !r.MeasuredUnits.HasValue) continue;
+                    double dx = r.X - x, dz = r.Z - z;
+                    double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                    if (w <= 0) continue;
+                    near.units += w * r.MeasuredUnits.Value; near.sellers += w;
+                }
+                unitsAround[(output, x, z, radius)] = near;
+            }
+            if (!around.TryGetValue((x, z, radius), out var place) || cityHouseholds == null) return null;
+            double perHousehold = cityHouseholds.Value > 0 ? city / cityHouseholds.Value : 0;
+            return Commerce.ExpectedCustomers(near.units, near.sellers, place.homes, perHousehold, place.shopSpaceBuilding);
         }
 
         private static bool Resells(IndustrialProcessData process) =>
@@ -645,7 +685,17 @@ namespace SpatialDemand.Mod
             basis.Rent = em.GetComponentData<PropertyRenter>(company).m_Rent;
             basis.Upkeep = Ledger.Upkeep(UpkeepOf(record.BuildingPrefab), record.Renters);
             basis.Fees = FeesOf(record.Building, record.BuildingPrefab, record.Renters, metered: true);
-            record.FeesByType = FeesOf(record.Building, record.BuildingPrefab, record.Renters, metered: false);
+            meteredFees.TryGetValue(record.Commercial, out var fees);
+            meteredFees[record.Commercial] = (fees.sum + basis.Fees, fees.count + 1);
+            if (record.Commercial)
+            {
+                record.MeasuredUnits = sales.UnitsPerDay(company);
+                if (record.MeasuredUnits.HasValue)
+                {
+                    cityUnits.TryGetValue(output, out double units);
+                    cityUnits[output] = units + record.MeasuredUnits.Value;
+                }
+            }
             basis.TaxPercent = TaxPercent(output, record.Commercial);
             if (em.HasComponent<TaxPayer>(company)) record.TaxPaid = em.GetComponentData<TaxPayer>(company).m_AverageTaxPaid;
             if (em.HasComponent<CompanyStatisticData>(company)) record.Purchases = em.GetComponentData<CompanyStatisticData>(company).m_MonthlyCostBuyingResources;
@@ -666,9 +716,12 @@ namespace SpatialDemand.Mod
             basis.RetailMarkup = record.Commercial ? Math.Max(0, MarketPrice(record.Output) - basis.ProducerPrice) : 0;
             // The game's income figure is output for the day at the price it sells at.
             double price = record.Commercial ? MarketPrice(record.Output) : basis.ProducerPrice;
-            basis.Units = price > 0 ? record.Income / price : 0;
+            double estimate = price > 0 ? record.Income / price : 0;
+            // A shop sells what is bought, which its stock shows; the game's figure,
+            // what it could serve, stands in until it has been watched long enough.
+            basis.Units = record.MeasuredUnits ?? estimate;
             basis.Capacity = record.Commercial
-                ? Math.Max(basis.Units, labour.ProductionAt(record.Prefab, process, true, record.Workers, Math.Max(1, record.Level), economy) * record.Efficiency)
+                ? labour.ProductionAt(record.Prefab, process, true, record.Workers, Math.Max(1, record.Level), economy) * record.Efficiency
                 : basis.Units;
             record.Basis = basis;
             record.Ledger = Ledger.Day(basis);
@@ -680,7 +733,7 @@ namespace SpatialDemand.Mod
         // efficiency buildings get around there, what customers near it would buy, and
         // the bills of the building.
         private LedgerBasis BasisAt(Entity prefab, IndustrialProcessData process, bool commercial, Place place, float radius,
-            Profile profile, double demandUnits, LabourMarket.Projection? staff)
+            Profile profile, double demandUnits, bool measured, LabourMarket.Projection? staff)
         {
             var output = process.m_Output.m_Resource;
             int level = LabourMarket.LevelOf(EntityManager, place.BuildingPrefab);
@@ -692,7 +745,10 @@ namespace SpatialDemand.Mod
             {
                 basis.RetailMarkup = Math.Max(0, MarketPrice(output) - basis.ProducerPrice);
                 double demand = double.IsNaN(demandUnits) ? basis.Capacity : Math.Max(0, demandUnits);
-                basis.Units = Math.Min(demand, basis.Capacity);
+                // Sales are limited by what customers buy, not by what the staff can
+                // serve: the game sells from stock even with its service used up. Only
+                // the game's own estimate of demand is held to capacity.
+                basis.Units = measured ? demand : Math.Min(demand, basis.Capacity);
                 basis.PriceFactor = Ledger.PriceFactor(basis.Capacity > 0 ? demand / basis.Capacity : 0);
                 // The stocking cost shops of this product record near here, which the
                 // game adds to what their customers pay.
@@ -706,7 +762,10 @@ namespace SpatialDemand.Mod
             basis.Rent = place.Rent;
             int renters = RentersWith(place);
             basis.Upkeep = Ledger.Upkeep(UpkeepOf(place.BuildingPrefab), renters);
-            basis.Fees = FeesOf(Entity.Null, place.BuildingPrefab, renters, metered: false);
+            // What renters of this sector pay by their meters; a building type's rated
+            // use is far below what an occupied one draws.
+            basis.Fees = meteredFees.TryGetValue(commercial, out var metered) && metered.count > 0
+                ? metered.sum / metered.count : FeesOf(Entity.Null, place.BuildingPrefab, renters, metered: false);
             basis.TaxPercent = TaxPercent(output, commercial);
             return basis;
         }
