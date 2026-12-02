@@ -120,7 +120,7 @@ namespace SpatialDemand.Mod
                     margins[c, s] = double.NegativeInfinity;
                     var site = view.Free[s];
                     if (!BusinessSiteMarket.Allows(site.Property, seekers[c])) continue;
-                    if (!market.TryQuote(view, seekers[c], site.X, site.Z, site.Rent, out var q)) continue;
+                    if (!market.TryQuote(view, seekers[c], site.Place, out var q)) continue;
                     margins[c, s] = q.Advantage;
                     quotes[(c, s)] = q;
                 }
@@ -136,7 +136,8 @@ namespace SpatialDemand.Mod
                              $"{seeker.Process.m_Output.m_Resource} company={GameReads.Id(seeker.Company)} at site={GameReads.Id(site.Building)} " +
                              $"advantage={q.Advantage:F0} over its kind's usual margin {q.TypicalMargin:F0} (here: revenue {q.Quote.Revenue:F0}" +
                              (double.IsNaN(q.ExpectedCustomers) ? "" : $" from {q.ExpectedCustomers:F1} expected customers") +
-                             $", inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0}; profile {q.ProfileSource})");
+                             $", inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0}; profile {q.ProfileSource}" +
+                             (q.Staff != null ? $"; projected staff {q.Staff.Filled.Total:F1} of {q.Staff.Jobs} jobs, {q.Staff.Filled.CommuterTotal:F1} from outside" : "") + ")");
                 if (apply)
                 {
                     var queue = processing.GetRentActionQueue(out var deps);

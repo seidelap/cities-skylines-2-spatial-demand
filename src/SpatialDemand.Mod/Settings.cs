@@ -13,8 +13,8 @@ namespace SpatialDemand.Mod
     // One group per capability, each with its own mode, plus the shared estimates. Off
     // always means the game decides, as without the mod.
     [FileLocation("SpatialDemand")]
-    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, SharedGroup, SiteRecordsGroup)]
-    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, SharedGroup, SiteRecordsGroup)]
+    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, StaffingGroup, SharedGroup, SiteRecordsGroup)]
+    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, StaffingGroup, SharedGroup, SiteRecordsGroup)]
     public sealed class Settings : ModSetting
     {
         public const string Section = "Main";
@@ -27,6 +27,7 @@ namespace SpatialDemand.Mod
         public const string EntryGroup = "Entry";
         public const string TradeGroup = "Trade";
         public const string WagesGroup = "Wages";
+        public const string StaffingGroup = "Staffing";
 
         public Settings(IMod mod) : base(mod) { SetDefaults(); }
 
@@ -89,6 +90,9 @@ namespace SpatialDemand.Mod
         [SettingsUISlider(min = 1, max = 16, step = 1)]
         public int WageChecksPerDay { get; set; }
 
+        [SettingsUISection(Section, StaffingGroup)]
+        public CapabilityMode StaffingInQuotes { get; set; }
+
         [SettingsUISection(Section, SharedGroup)]
         [SettingsUISlider(min = 100, max = 2000, step = 50)]
         public int NearbyRadiusMetres { get; set; }
@@ -128,6 +132,7 @@ namespace SpatialDemand.Mod
             WageStepPercent = 2;
             WageMaxPercent = 50;
             WageChecksPerDay = 1;
+            StaffingInQuotes = CapabilityMode.Off;
         }
     }
 
@@ -154,6 +159,7 @@ namespace SpatialDemand.Mod
                 [s.GetOptionGroupLocaleID(Settings.EntryGroup)] = "Site-led company entry",
                 [s.GetOptionGroupLocaleID(Settings.TradeGroup)] = "Outside trade prices",
                 [s.GetOptionGroupLocaleID(Settings.WagesGroup)] = "Local wages",
+                [s.GetOptionGroupLocaleID(Settings.StaffingGroup)] = "Staffing in business quotes",
                 [s.GetOptionGroupLocaleID(Settings.SiteRecordsGroup)] = "Site records (diagnostic)",
 
                 [s.GetEnumValueLocaleID(CapabilityMode.Off)] = "Off (game decides)",
@@ -210,6 +216,9 @@ namespace SpatialDemand.Mod
                 [Desc(nameof(Settings.WageMaxPercent))] = "The upper bound for the premium; the lower bound is minus 40 percent of this.",
                 [Label(nameof(Settings.WageChecksPerDay))] = "Checks per game day",
                 [Desc(nameof(Settings.WageChecksPerDay))] = "How often premiums step and are paid. One is the intended pace; more is for testing.",
+
+                [Label(nameof(Settings.StaffingInQuotes))] = "Projected staffing",
+                [Desc(nameof(Settings.StaffingInQuotes))] = "How a business type's quote at a site treats staff. Off: it assumes its kind's usual wage bill and income everywhere. Apply: it projects the jobs the building holds, who would fill them (residents out of work by education, how reachable workers are from the street, commuters for educated jobs) and the output and wages that follow. Observe logs the projection beside the usual figures and changes no quote. This setting changes nothing in the game by itself; it changes what the business capabilities decide.",
 
                 [Label(nameof(Settings.NearbyRadiusMetres))] = "Nearby radius (metres)",
                 [Desc(nameof(Settings.NearbyRadiusMetres))] = "How far \"nearby\" reaches for sales, costs and households. Nearer sites count for more.",

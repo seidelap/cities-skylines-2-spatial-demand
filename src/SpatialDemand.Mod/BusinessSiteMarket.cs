@@ -32,9 +32,10 @@ namespace SpatialDemand.Mod
         {
             public Entity Building, Prefab, Edge;
             public BuildingPropertyData Property;
-            public float X, Z;
+            public float X, Z, Curve;
             public double Rent;
             public bool UnderConstruction;
+            public BusinessBook.Place Place => new BusinessBook.Place { X = X, Z = Z, Rent = Rent, BuildingPrefab = Prefab, Edge = Edge, CurvePos = Curve };
         }
 
         public sealed class View
@@ -132,7 +133,7 @@ namespace SpatialDemand.Mod
                     var site = new Site
                     {
                         Building = b, Prefab = prefab, Edge = data.m_RoadEdge, Property = em.GetComponentData<BuildingPropertyData>(prefab),
-                        X = pos.x, Z = pos.z, UnderConstruction = building,
+                        X = pos.x, Z = pos.z, Curve = data.m_CurvePosition, UnderConstruction = building,
                         Rent = building ? GameReads.RentPerUnit(em, prefab, GameReads.LandValueOf(em, data.m_RoadEdge), economy)
                                         : em.GetComponentData<PropertyOnMarket>(b).m_AskingRent,
                     };
@@ -150,8 +151,8 @@ namespace SpatialDemand.Mod
             return (output & allowed) != Resource.NoResource && (input & property.m_AllowedInput) == input;
         }
 
-        public bool TryQuote(View view, Seeker seeker, float x, float z, double rent, out BusinessBook.Explained quote) =>
-            book.TryQuote(seeker.Prefab, seeker.Process, seeker.Commercial, x, z, rent, view.Radius, view.Sites, out quote);
+        public bool TryQuote(View view, Seeker seeker, BusinessBook.Place place, out BusinessBook.Explained quote, bool? staffing = null) =>
+            book.TryQuote(seeker.Prefab, seeker.Process, seeker.Commercial, place, view.Radius, view.Sites, out quote, staffing);
 
         // The best advantage over its kind's usual margin that a seeker could get at
         // premises free now or being built, other than the one excluded. Negative
@@ -164,7 +165,7 @@ namespace SpatialDemand.Mod
                 foreach (var site in list)
                 {
                     if (site.Building == exclude || !Allows(site.Property, seeker)) continue;
-                    if (TryQuote(view, seeker, site.X, site.Z, site.Rent, out var q)) best = Math.Max(best, q.Advantage);
+                    if (TryQuote(view, seeker, site.Place, out var q)) best = Math.Max(best, q.Advantage);
                 }
             if (exclude == Entity.Null) view.BestOther[seeker] = best;
             return best;
@@ -172,12 +173,13 @@ namespace SpatialDemand.Mod
 
         // The highest rent at which some seeking company would take premises of this kind
         // at this position and do better than its kind does now. Null if none would.
-        public double? FillPrice(View view, BuildingPropertyData property, float x, float z, Entity exclude, out int bidders)
+        public double? FillPrice(View view, BusinessBook.Place place, BuildingPropertyData property, Entity exclude, out int bidders)
         {
+            place.Rent = 0;
             var bids = new List<(double, double)>();
             foreach (var seeker in view.Seekers)
             {
-                if (!Allows(property, seeker) || !TryQuote(view, seeker, x, z, 0, out var q)) continue;
+                if (!Allows(property, seeker) || !TryQuote(view, seeker, place, out var q)) continue;
                 bids.Add((q.GrossAdvantage, BestOtherMargin(view, seeker, exclude)));
             }
             bidders = bids.Count;

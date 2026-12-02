@@ -187,7 +187,8 @@ namespace SpatialDemand.Mod
                 {
                     j.Units = 1;
                     premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
-                    j.FillPrice = business.FillPrice(premises, property, position.x, position.z, Entity.Null, out j.Bidders);
+                    j.FillPrice = business.FillPrice(premises, new BusinessBook.Place { X = position.x, Z = position.z, BuildingPrefab = prefab, Edge = edge, CurvePos = t },
+                        property, Entity.Null, out j.Bidders);
                 }
                 if (j.Reason.Length == 0)
                 {

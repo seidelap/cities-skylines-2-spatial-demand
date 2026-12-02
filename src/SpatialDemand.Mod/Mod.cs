@@ -46,13 +46,15 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAfter<TradePriceSystem, TradeSystem>(SystemUpdatePhase.GameSimulation);
             // Capability: local wages.
             updateSystem.UpdateAt<LocalWageSystem>(SystemUpdatePhase.GameSimulation);
+            // Diagnostic for the staffing projection used in business quotes.
+            updateSystem.UpdateAt<StaffingDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
             // Diagnostic: site records (Off / Observe).
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
 
             var s = Settings;
-            Log.Info($"Spatial Demand 0.8.1: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+            Log.Info($"Spatial Demand 0.9.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
-                     $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages}, site records {s.SiteRecords}.");
+                     $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages}, staffing in quotes {s.StaffingInQuotes}, site records {s.SiteRecords}.");
         }
 
         public void OnDispose()

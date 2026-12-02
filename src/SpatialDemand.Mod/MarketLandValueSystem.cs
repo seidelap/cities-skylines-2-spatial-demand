@@ -305,7 +305,9 @@ namespace SpatialDemand.Mod
                     {
                         premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
                         var pos = em.GetComponentData<Game.Objects.Transform>(u.like).m_Position;
-                        state.FillPriceForOneMore = business.FillPrice(premises, em.GetComponentData<BuildingPropertyData>(likePrefab), pos.x, pos.z, Entity.Null, out _);
+                        state.FillPriceForOneMore = business.FillPrice(premises,
+                            new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(u.like).m_CurvePosition },
+                            em.GetComponentData<BuildingPropertyData>(likePrefab), Entity.Null, out _);
                     }
                     priced++;
                 }
