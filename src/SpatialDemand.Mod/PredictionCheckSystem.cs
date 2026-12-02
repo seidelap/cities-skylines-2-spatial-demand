@@ -593,8 +593,8 @@ namespace SpatialDemand.Mod
                 Mod.Log.Info($"prediction-check home offers: {view.Seekers.Count} recent seekers: {have} have a home, {housedNow} more would take a free one, {none} would be left with none; {supported} are supported and offer nothing; " +
                              $"{view.FreeNow} homes free, {view.UnderConstruction} being built; " +
                              (view.Typical.HasValue
-                                 ? $"the typical home among {view.Residents} residents looked at scores {view.Typical.Value.Score:F0} and costs {view.Typical.Value.Cost:F0} a day with its bills; for one like it, bills aside, " +
-                                   (offers.Count > 0 ? $"{offers.Count} seekers would offer from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything")
+                                 ? $"the typical home among {view.Residents} residents looked at scores {view.Typical.Value.Score:F0} and costs {view.Typical.Value.Cost:F0} a day with its bills; for one like it, " +
+                                   (offers.Count > 0 ? $"{offers.Count} seekers would pay, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything")
                                  : "no resident's home to compare with") +
                              $"; no offer leaves less than {view.Valuation.FloorPerPerson:F0} a person");
             }
