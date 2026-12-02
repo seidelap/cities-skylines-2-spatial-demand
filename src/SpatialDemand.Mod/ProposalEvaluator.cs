@@ -205,6 +205,6 @@ namespace SpatialDemand.Mod
         public static string Describe(Judgement j) =>
             $"{j.Kind} prefab={GameReads.Id(j.Prefab)} units={j.Units} at ({j.Position.x:F0}, {j.Position.z:F0}) segment={j.Edge.Index}: " +
             $"fill price {(j.FillPrice.HasValue ? j.FillPrice.Value.ToString("F0") : "none")} vs floor rent {j.FloorRent:F0} " +
-            $"({j.Bidders} {(j.Kind.StartsWith("residential") ? "recent home seekers" : "seeking companies")}) -> {j.Reason}";
+            $"({j.Bidders} {(j.Kind.StartsWith("residential") ? "recent home seekers" : "companies seeking or types that could enter")}) -> {j.Reason}";
     }
 }

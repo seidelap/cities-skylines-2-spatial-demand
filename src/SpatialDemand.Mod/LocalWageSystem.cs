@@ -37,6 +37,9 @@ namespace SpatialDemand.Mod
         private uint lastCheck = uint.MaxValue;
         private long paidTotal;
 
+        // For the map view: the premium at each workplace, in Observe or Apply.
+        internal IReadOnlyDictionary<Entity, double> Premiums => premiums;
+
         protected override string CapabilityName => "local-wages";
         protected override CapabilityMode RequestedMode => Mod.Settings?.LocalWages ?? CapabilityMode.Off;
         public override int GetUpdateInterval(SystemUpdatePhase phase) => 4096;

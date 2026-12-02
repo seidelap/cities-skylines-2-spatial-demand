@@ -106,7 +106,6 @@ namespace SpatialDemand.Mod
             int perDay = Math.Max(1, Mod.Settings?.EntriesPerDay ?? 4);
             while (recentEntries.Count > 0 && unchecked(frame - recentEntries.Peek()) > GameReads.FramesPerDay) recentEntries.Dequeue();
             var reserved = new HashSet<Entity>(pending.Values.Select(p => p.Site));
-            using var types = templates.ToEntityArray(Allocator.Temp);
 
             foreach (var site in view.Free)
             {
@@ -117,14 +116,8 @@ namespace SpatialDemand.Mod
                 lastCalled[site.Building] = frame;
 
                 var candidates = new List<(BusinessSiteMarket.Seeker seeker, BusinessBook.Explained quote)>();
-                foreach (var template in types)
+                foreach (var seeker in market.Entrants(view))
                 {
-                    var seeker = new BusinessSiteMarket.Seeker
-                    {
-                        Company = Entity.Null, Prefab = template,
-                        Process = em.GetComponentData<IndustrialProcessData>(template),
-                        Commercial = em.HasComponent<CommercialCompanyData>(template),
-                    };
                     if (!BusinessSiteMarket.Allows(site.Property, seeker)) continue;
                     if (market.TryQuote(view, seeker, site.Place, out var q)) candidates.Add((seeker, q));
                 }

@@ -40,6 +40,8 @@ namespace SpatialDemand.Mod
             // Capability: demand display. Its watcher judges proposals before the gate can remove any.
             updateSystem.UpdateBefore<DemandDisplayWatcher, ConstructionGateSystem>(SystemUpdatePhase.Modification1);
             updateSystem.UpdateAfter<DemandDisplaySystem, CityInfoUISystem>(SystemUpdatePhase.UIUpdate);
+            // The mod's own map view, drawn right after the game colours the streets.
+            updateSystem.UpdateAfter<LocalDemandViewSystem, Game.Rendering.NetColorSystem>(SystemUpdatePhase.Rendering);
             // Capability: site-led company entry.
             updateSystem.UpdateAt<CompanyEntrySystem>(SystemUpdatePhase.GameSimulation);
             // Capability: outside trade prices with depth, right after the game's trade update.
@@ -54,7 +56,7 @@ namespace SpatialDemand.Mod
             var s = Settings;
             Log.Info($"Spatial Demand 0.9.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
-                     $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages}, staffing in quotes {s.StaffingInQuotes}, site records {s.SiteRecords}.");
+                     $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages}, staffing in quotes {s.StaffingInQuotes}, local demand view {s.LocalDemandView}, site records {s.SiteRecords}.");
         }
 
         public void OnDispose()

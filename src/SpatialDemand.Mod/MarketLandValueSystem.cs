@@ -38,6 +38,9 @@ namespace SpatialDemand.Mod
             public double Value;
             public int EmptyDays;
             public uint LastStep;
+            // Which way the value last moved, and whether anything stands on the street.
+            public LandValueStep Last;
+            public bool HasUnits;
             // Where the segment lies, so pieces of it can be recognised after a split.
             public Colossal.Mathematics.Bezier4x3 Line;
         }
@@ -98,6 +101,12 @@ namespace SpatialDemand.Mod
         }
 
         public override void Maintain() { }
+
+        // For the map view: every street the market tracks, in Observe or Apply.
+        internal IEnumerable<(Entity edge, LandValueStep last, bool hasUnits, double value)> Streets()
+        {
+            foreach (var s in streets) yield return (s.Key, s.Value.Last, s.Value.HasUnits, s.Value.Value);
+        }
 
         // The next city's streets are all seen for the first time and keep their values.
         protected override void ForgetCity()
@@ -316,6 +325,8 @@ namespace SpatialDemand.Mod
                 if (step == LandValueStep.Up) up++; else if (step == LandValueStep.Down) down++; else held++;
                 street.Value = value;
                 street.LastStep = frame;
+                street.Last = step;
+                street.HasUnits = u.units > 0;
             }
             // Beside the game's own value, for the log.
             double gameSum = 0, marketSum = 0; int n2 = 0;

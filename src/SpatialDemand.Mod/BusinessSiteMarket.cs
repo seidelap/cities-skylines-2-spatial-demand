@@ -47,9 +47,11 @@ namespace SpatialDemand.Mod
             public float Radius;
             // Each seeker's best margin at premises free now or being built.
             public readonly Dictionary<Seeker, double> BestOther = new Dictionary<Seeker, double>();
+            // Business types company entry could bring in, worked out once per view.
+            public List<Seeker>? Entrants;
         }
 
-        private EntityQuery seekers, premises;
+        private EntityQuery seekers, premises, templates;
         private BusinessBook book = null!;
         private SiteRecordsSystem siteRecords = null!;
 
@@ -82,10 +84,34 @@ namespace SpatialDemand.Mod
                     ComponentType.ReadOnly<Game.Buildings.ExtractorProperty>(),
                 },
             });
+            templates = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<ArchetypeData>(), ComponentType.ReadOnly<IndustrialProcessData>() },
+                Any = new[] { ComponentType.ReadOnly<CommercialCompanyData>(), ComponentType.ReadOnly<IndustrialCompanyData>() },
+                None = new[] { ComponentType.ReadOnly<StorageCompanyData>(), ComponentType.ReadOnly<ExtractorCompanyData>() },
+            });
             Enabled = false;
         }
 
         protected override void OnUpdate() { }
+
+        // The business types site-led company entry chooses from.
+        public List<Seeker> Entrants(View view)
+        {
+            if (view.Entrants != null) return view.Entrants;
+            var em = EntityManager;
+            var list = new List<Seeker>();
+            using (var types = templates.ToEntityArray(Allocator.Temp))
+                foreach (var template in types)
+                    list.Add(new Seeker
+                    {
+                        Company = Entity.Null, Prefab = template,
+                        Process = em.GetComponentData<IndustrialProcessData>(template),
+                        Commercial = em.HasComponent<CommercialCompanyData>(template),
+                    });
+            view.Entrants = list;
+            return list;
+        }
 
         public bool HasSeekers => !seekers.IsEmpty;
 
@@ -182,6 +208,17 @@ namespace SpatialDemand.Mod
                 if (!Allows(property, seeker) || !TryQuote(view, seeker, place, out var q)) continue;
                 bids.Add((q.GrossAdvantage, BestOtherMargin(view, seeker, exclude)));
             }
+            // While company entry is applied, a vacant premise also draws the types the
+            // city already has, whether or not one is seeking now. Without this nothing
+            // would be built for a type the game has no citywide demand for, and entry
+            // would have no premise to fill.
+            if ((Mod.Settings?.CompanyEntry ?? CapabilityMode.Off) == CapabilityMode.Apply)
+                foreach (var entrant in Entrants(view))
+                {
+                    if (!Allows(property, entrant) || !TryQuote(view, entrant, place, out var q)) continue;
+                    if (q.ProfileSource != "same type" && q.ProfileSource != "same product") continue;
+                    bids.Add((q.GrossAdvantage, 0));
+                }
             bidders = bids.Count;
             return SiteMatching.FillPrice(bids);
         }

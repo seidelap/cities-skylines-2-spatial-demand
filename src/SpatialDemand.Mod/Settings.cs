@@ -59,6 +59,8 @@ namespace SpatialDemand.Mod
 
         [SettingsUISection(Section, DisplayGroup)]
         public DisplayMode DemandDisplay { get; set; }
+        [SettingsUISection(Section, DisplayGroup)]
+        public DisplayMode LocalDemandView { get; set; }
 
         [SettingsUISection(Section, EntryGroup)]
         public CapabilityMode CompanyEntry { get; set; }
@@ -118,6 +120,7 @@ namespace SpatialDemand.Mod
             Construction = CapabilityMode.Off;
             ConstructionIgnoresCitywideDemand = false;
             DemandDisplay = DisplayMode.Off;
+            LocalDemandView = DisplayMode.Off;
             NearbyRadiusMetres = 500;
             SeekerWindowDays = 1f;
             FloorLandValue = 0f;
@@ -167,8 +170,8 @@ namespace SpatialDemand.Mod
                 [s.GetEnumValueLocaleID(CapabilityMode.Apply)] = "Apply",
                 [s.GetEnumValueLocaleID(DiagnosticMode.Off)] = "Off",
                 [s.GetEnumValueLocaleID(DiagnosticMode.Observe)] = "Observe (log only)",
-                [s.GetEnumValueLocaleID(DisplayMode.Off)] = "Off (game's bars)",
-                [s.GetEnumValueLocaleID(DisplayMode.On)] = "On (local demand)",
+                [s.GetEnumValueLocaleID(DisplayMode.Off)] = "Off",
+                [s.GetEnumValueLocaleID(DisplayMode.On)] = "On",
 
                 [Label(nameof(Settings.BusinessSites))] = "Business type by site",
                 [Desc(nameof(Settings.BusinessSites))] = "Places companies looking for premises at the site where they would earn the most: sales near the site, less delivered inputs, wages and rent. Companies with no profitable site are left to the game. Observe logs the choice beside the game's. Apply submits the rent request.",
@@ -193,6 +196,15 @@ namespace SpatialDemand.Mod
 
                 [Label(nameof(Settings.DemandDisplay))] = "Demand display",
                 [Desc(nameof(Settings.DemandDisplay))] = "On: the zoning demand bars show the share of recently proposed buildings of each type that would fill at a profitable rent. Only the bars change; the game's own demand figures are untouched.",
+
+                [Label(nameof(Settings.LocalDemandView))] = "Local demand map view",
+                [Desc(nameof(Settings.LocalDemandView))] = "On: adds a \"Local demand\" view to the game's info views. It colours streets by vacancy, by where market land value last stepped (needs market land value on Observe or Apply), or by local wage premium (needs local wages on Observe or Apply). It only changes street colours while that view is open. Takes effect when the game is next started.",
+
+                ["Infoviews.INFOVIEW[SpatialDemandLocalDemand]"] = "Local demand",
+                ["Infoviews.INFOVIEW_DESCRIPTION[SpatialDemandLocalDemand]"] = "Streets coloured by vacancy, rent pressure or local wage premium, from the Spatial Demand mod.",
+                ["Infoviews.INFOMODE[SpatialDemandVacancy]"] = "Vacancy (empty homes and premises)",
+                ["Infoviews.INFOMODE[SpatialDemandRentPressure]"] = "Rent pressure (land value falling to rising)",
+                ["Infoviews.INFOMODE[SpatialDemandWagePremium]"] = "Local wage premium (below to above citywide)",
 
                 [Label(nameof(Settings.CompanyEntry))] = "Site-led company entry",
                 [Desc(nameof(Settings.CompanyEntry))] = "A premise that has stood empty calls for the business type that would do best there, among the types the city already has, even when the game has no citywide demand for it. Apply creates that company and rents it the premise.",
