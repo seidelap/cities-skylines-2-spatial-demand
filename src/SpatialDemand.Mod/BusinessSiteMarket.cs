@@ -44,6 +44,8 @@ namespace SpatialDemand.Mod
             public readonly List<Site> Building = new List<Site>();
             public IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> Sites = new Dictionary<(Entity, SiteUse), SiteRecord>();
             public float Radius;
+            // Each seeker's best margin at premises free now or being built.
+            public readonly Dictionary<Seeker, double> BestOther = new Dictionary<Seeker, double>();
         }
 
         private EntityQuery seekers, premises;
@@ -148,6 +150,7 @@ namespace SpatialDemand.Mod
         // than the one excluded. Negative infinity if none fits.
         public double BestOtherMargin(View view, Seeker seeker, Entity exclude)
         {
+            if (exclude == Entity.Null && view.BestOther.TryGetValue(seeker, out var known)) return known;
             double best = double.NegativeInfinity;
             foreach (var list in new[] { view.Free, view.Building })
                 foreach (var site in list)
@@ -155,6 +158,7 @@ namespace SpatialDemand.Mod
                     if (site.Building == exclude || !Allows(site.Property, seeker)) continue;
                     if (TryQuote(view, seeker, site.X, site.Z, site.Rent, out var q)) best = Math.Max(best, q.Quote.Margin);
                 }
+            if (exclude == Entity.Null) view.BestOther[seeker] = best;
             return best;
         }
 

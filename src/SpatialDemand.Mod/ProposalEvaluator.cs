@@ -90,7 +90,7 @@ namespace SpatialDemand.Mod
             switch (data.m_AreaType)
             {
                 case Game.Zones.AreaType.Residential:
-                    var density = PropertyUtils.GetZoneDensity(data, props);
+                    var density = Game.Buildings.PropertyUtils.GetZoneDensity(data, props);
                     return density == ZoneDensity.Low ? "residential-low" : density == ZoneDensity.Medium ? "residential-medium" : "residential-high";
                 case Game.Zones.AreaType.Commercial: return "commercial";
                 case Game.Zones.AreaType.Industrial: return data.IsOffice() ? "office" : "industrial";

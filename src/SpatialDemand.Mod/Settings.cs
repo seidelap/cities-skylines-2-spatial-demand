@@ -42,6 +42,9 @@ namespace SpatialDemand.Mod
         [SettingsUISlider(min = 50, max = 1000, step = 10)]
         public int LandValueMax { get; set; }
         [SettingsUISection(Section, LandValueGroup)]
+        [SettingsUISlider(min = 1, max = 16, step = 1)]
+        public int LandValueChecksPerDay { get; set; }
+        [SettingsUISection(Section, LandValueGroup)]
         [SettingsUISlider(min = 0f, max = 3f, step = 0.1f, scalarMultiplier = 1f, unit = Game.UI.Unit.kFloatSingleFraction)]
         public float RankingWeight { get; set; }
 
@@ -73,6 +76,7 @@ namespace SpatialDemand.Mod
             MarketLandValue = CapabilityMode.Off;
             LandValueStepPercent = 5;
             LandValueMax = 300;
+            LandValueChecksPerDay = 1;
             RankingWeight = 1f;
             Construction = CapabilityMode.Off;
             ConstructionIgnoresCitywideDemand = false;
@@ -125,6 +129,8 @@ namespace SpatialDemand.Mod
                 [Desc(nameof(Settings.LandValueStepPercent))] = "How far land value moves in one daily step. Small steps avoid pricing sitting tenants out.",
                 [Label(nameof(Settings.LandValueMax))] = "Highest land value",
                 [Desc(nameof(Settings.LandValueMax))] = "The upper bound for market land value.",
+                [Label(nameof(Settings.LandValueChecksPerDay))] = "Checks per game day",
+                [Desc(nameof(Settings.LandValueChecksPerDay))] = "How often each street is checked and may step. One is the intended pace; more makes values move faster, for testing.",
                 [Label(nameof(Settings.RankingWeight))] = "Lot-ranking weight",
                 [Desc(nameof(Settings.RankingWeight))] = "How strongly residential and industrial lots on valuable streets rank first for new buildings while market land value is applied, as a multiple of the game's own weight. Commercial is set to zero.",
 

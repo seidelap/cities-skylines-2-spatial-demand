@@ -28,12 +28,44 @@ namespace SpatialDemand.Mod
             public int FreeNow, UnderConstruction;
             public double MaxRent;
             public double[]? Outcomes;
+            // Scores of the standing options, per household, computed once; the last
+            // column is recomputed for whichever proposal is being judged.
+            private double[][]? matrix;
+            private int proposalColumn = -1;
 
-            public double Score(int h, int o)
+            private double Compute(int h, int o)
             {
                 var s = Households[h];
                 return HomeScoreAdapter.Score(Qualities[o], s.Size, s.Children, s.Happiness);
             }
+
+            public void EnsureMatrix()
+            {
+                if (matrix != null) return;
+                matrix = new double[Households.Count][];
+                for (int i = 0; i < matrix.Length; i++)
+                {
+                    matrix[i] = new double[Options.Count + 1];
+                    for (int j = 0; j < Options.Count; j++) matrix[i][j] = Compute(i, j);
+                }
+                proposalColumn = Options.Count;
+            }
+
+            public double Score(int h, int o)
+            {
+                EnsureMatrix();
+                return o < proposalColumn ? matrix![h][o] : Compute(h, o);
+            }
+
+            // Scores for a proposal appended as the last option.
+            public void PrepareProposal()
+            {
+                if (matrix == null || Options.Count - 1 != proposalColumn) return;
+                for (int i = 0; i < matrix.Length; i++) matrix[i][proposalColumn] = Compute(i, proposalColumn);
+            }
+
+            public double ScoreWithProposal(int h, int o) =>
+                matrix != null && o <= proposalColumn && o < matrix[h].Length ? matrix[h][o] : Compute(h, o);
         }
 
         private const int MaxSeekers = 300, MaxOptions = 400;
@@ -134,11 +166,13 @@ namespace SpatialDemand.Mod
             int units = EntityManager.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential);
             if (units <= 0 || view.Seekers.Count == 0) return null;
             var quality = adapter.Quality(Neighbour(location.m_RoadEdge), prefab, location);
+            view.EnsureMatrix(); // fix the standing options' scores before the proposal is added
             view.Options.Add(new HomeOption { Units = units, Rent = 0 });
             view.Qualities.Add(quality);
             try
             {
-                return HomeMarket.FillPrice(view.Seekers, view.Options, view.Options.Count - 1, view.Score, Math.Max(maxRent, view.MaxRent));
+                view.PrepareProposal();
+                return HomeMarket.FillPrice(view.Seekers, view.Options, view.Options.Count - 1, view.ScoreWithProposal, Math.Max(maxRent, view.MaxRent));
             }
             finally
             {

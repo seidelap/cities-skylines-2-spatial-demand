@@ -134,8 +134,11 @@ namespace SpatialDemand.Mod
             foreach (var gone in streets.Keys.Where(e => !positions.ContainsKey(e)).ToList()) streets.Remove(gone);
 
             if (apply) TakeOwnership(all);
-            bool daily = lastDaily == uint.MaxValue || unchecked(frame - lastDaily) >= GameReads.FramesPerDay;
-            if (daily)
+            // The first check comes one interval after the capability starts. A street steps
+            // down only once it has been seen empty at two checks in a row.
+            uint interval = (uint)(GameReads.FramesPerDay / Math.Max(1, Mod.Settings?.LandValueChecksPerDay ?? 1));
+            if (lastDaily == uint.MaxValue) lastDaily = frame;
+            if (unchecked(frame - lastDaily) >= interval)
             {
                 lastDaily = frame;
                 Daily(apply, frame);
@@ -209,6 +212,7 @@ namespace SpatialDemand.Mod
             {
                 StepFraction = (Mod.Settings?.LandValueStepPercent ?? 5) / 100.0,
                 Max = Mod.Settings?.LandValueMax ?? 300,
+                EmptyDaysBeforeStepDown = 2,
             };
             // What stands on each street, and one building to stand for it.
             var units = new Dictionary<Entity, (int units, int occupied, int building, Entity like, bool homes)>();
@@ -267,7 +271,7 @@ namespace SpatialDemand.Mod
                 if (!units.ContainsKey(s.Key)) continue;
                 gameSum += GameReads.LandValueOf(em, s.Key); marketSum += s.Value.Value; n2++;
             }
-            Mod.Log.Info($"market-land-value daily {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
+            Mod.Log.Info($"market-land-value check {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
                          $"one-more-unit priced on {priced} full streets; seekers {recorder.Count}; " +
                          $"average on built streets: market {(n2 > 0 ? marketSum / n2 : 0):F1}, game {(n2 > 0 ? gameSum / n2 : 0):F1}; " +
                          $"reasons {string.Join(", ", reasons.Select(r => r.Key + "=" + r.Value))}; {timer.Elapsed.TotalMilliseconds:F0} ms");
