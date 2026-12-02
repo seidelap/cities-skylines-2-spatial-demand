@@ -35,7 +35,7 @@ namespace SpatialDemand.Mod
             public float X, Z, Curve;
             public double Rent;
             public bool UnderConstruction;
-            public BusinessBook.Place Place => new BusinessBook.Place { X = X, Z = Z, Rent = Rent, BuildingPrefab = Prefab, Edge = Edge, CurvePos = Curve };
+            public BusinessBook.Place Place => new BusinessBook.Place { X = X, Z = Z, Rent = Rent, BuildingPrefab = Prefab, Edge = Edge, CurvePos = Curve, Building = Building };
         }
 
         public sealed class View
@@ -177,8 +177,8 @@ namespace SpatialDemand.Mod
             return (output & allowed) != Resource.NoResource && (input & property.m_AllowedInput) == input;
         }
 
-        public bool TryQuote(View view, Seeker seeker, BusinessBook.Place place, out BusinessBook.Explained quote, bool? staffing = null) =>
-            book.TryQuote(seeker.Prefab, seeker.Process, seeker.Commercial, place, view.Radius, view.Sites, out quote, staffing);
+        public bool TryQuote(View view, Seeker seeker, BusinessBook.Place place, out BusinessBook.Explained quote, bool? staffing = null, bool? ledger = null) =>
+            book.TryQuote(seeker.Prefab, seeker.Process, seeker.Commercial, place, view.Radius, view.Sites, out quote, staffing, ledger);
 
         // The best advantage over its kind's usual margin that a seeker could get at
         // premises free now or being built, other than the one excluded. Negative

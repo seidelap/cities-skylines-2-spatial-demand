@@ -1,0 +1,421 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Game;
+using Game.Buildings;
+using Game.Citizens;
+using Game.Common;
+using Game.Companies;
+using Game.Economy;
+using Game.Prefabs;
+using Game.Simulation;
+using Game.Tools;
+using SpatialDemand.Core;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+using Transform = Game.Objects.Transform;
+using UnderConstruction = Game.Objects.UnderConstruction;
+
+namespace SpatialDemand.Mod
+{
+    // Diagnostic: predictions against results. It never changes the game.
+    //
+    // Businesses. Every simulation frame it reads each company's money and adds up what
+    // came in and what went out. Four times a game day it sets that beside the day the
+    // quote's rules give for the same company in the state it is in: revenue against
+    // money received, inputs against the game's own count of money spent buying, and
+    // wages, rent, upkeep, fees and tax against the rest of the money that went out
+    // (the daily payout to workers is recognised and set aside). Companies the mod
+    // placed are also compared with the quote they were placed on.
+    //
+    // Homes and premises. Buildings the construction gate judged are followed to see
+    // whether they filled, and at what rent. The move-in projection's pick of which
+    // free homes get taken is compared with where households then moved in.
+    //
+    // Reading money every frame costs frame time, so this is for testing.
+    public partial class PredictionCheckSystem : GameSystemBase
+    {
+        private sealed class Track
+        {
+            public int Money, BuyCounter;
+            public uint Since;
+            public double In, Out, Bought, Dividends;
+        }
+
+        private sealed class Placed
+        {
+            public Entity Company, Site;
+            public BusinessBook.Explained Quote;
+            public string By = "";
+            public Resource Output;
+            public bool Commercial;
+            public uint Frame;
+        }
+
+        private sealed class Judged
+        {
+            public float3 Position;
+            public Entity Prefab, Building;
+            public string Kind = "";
+            public int Units;
+            public double FillPrice, FloorRent;
+            public bool Build, Applied;
+            public uint Frame;
+        }
+
+        private struct HomeForecast { public Entity Building; public int Free, Households, Taken; }
+
+        private sealed class Group
+        {
+            public int Count, Staff, Jobs;
+            public double Days, Efficiency, PriceFactor;
+            public readonly Comparison Revenue = new Comparison(), Inputs = new Comparison(), Other = new Comparison(), Net = new Comparison();
+            public double Wages, Rent, Upkeep, Fees, FeesByType, Tax, TaxGame, Dividends, GamePurchases;
+            public readonly List<string> Examples = new List<string>();
+        }
+
+        private const uint ReportEvery = GameReads.FramesPerDay / 4;
+        private const int MostCompanies = 800, MostJudged = 400;
+
+        private EntityQuery companies, buildings;
+        private SimulationSystem simulation = null!;
+        private BusinessSiteMarket market = null!;
+        private HousingProjection housing = null!;
+        private ResourceSystem resourceSystem = null!;
+        private readonly Dictionary<Entity, Track> tracks = new Dictionary<Entity, Track>();
+        private readonly List<Placed> placed = new List<Placed>();
+        private readonly List<Judged> judged = new List<Judged>();
+        private List<HomeForecast>? forecast;
+        private uint forecastFrame, lastReport = uint.MaxValue;
+        private bool stopped;
+
+        private static bool On => Mod.Settings?.PredictionCheck == DiagnosticMode.Observe;
+
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => 1;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+            market = World.GetOrCreateSystemManaged<BusinessSiteMarket>();
+            housing = World.GetOrCreateSystemManaged<HousingProjection>();
+            resourceSystem = World.GetOrCreateSystemManaged<ResourceSystem>();
+            companies = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<PropertyRenter>(), ComponentType.ReadOnly<Game.Economy.Resources>(), ComponentType.ReadOnly<PrefabRef>() },
+                None = new[] { ComponentType.ReadOnly<Game.Companies.StorageCompany>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
+            buildings = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Transform>() },
+                Any = new[] { ComponentType.ReadOnly<ResidentialProperty>(), ComponentType.ReadOnly<CommercialProperty>(), ComponentType.ReadOnly<IndustrialProperty>(), ComponentType.ReadOnly<OfficeProperty>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
+            RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()));
+        }
+
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            tracks.Clear(); placed.Clear(); judged.Clear(); forecast = null; lastReport = uint.MaxValue;
+        }
+
+        // A company the mod placed, with the quote it was placed on.
+        internal void NotePlacement(Entity company, Entity site, BusinessBook.Explained quote, Resource output, bool commercial, string by)
+        {
+            if (!On || placed.Count >= MostJudged) return;
+            placed.Add(new Placed { Company = company, Site = site, Quote = quote, Output = output, Commercial = commercial, By = by, Frame = simulation.frameIndex });
+        }
+
+        // A proposed building the construction gate judged by fill price.
+        internal void NoteJudgement(ProposalEvaluator.Judgement j, bool applied)
+        {
+            if (!On || j.Repeat || !j.FillPrice.HasValue && j.Build || judged.Count >= MostJudged) return;
+            if (applied && !j.Build) return; // never built, so there is nothing to follow
+            judged.Add(new Judged
+            {
+                Position = j.Position, Prefab = j.Prefab, Kind = j.Kind, Units = j.Units, FillPrice = j.FillPrice ?? 0, FloorRent = j.FloorRent,
+                Build = j.Build, Applied = applied, Frame = simulation.frameIndex,
+            });
+        }
+
+        protected override void OnUpdate()
+        {
+            if (stopped || !On) return;
+            try
+            {
+                Sample();
+                uint frame = simulation.frameIndex;
+                if (lastReport == uint.MaxValue) { lastReport = frame; return; }
+                if (unchecked(frame - lastReport) < ReportEvery) return;
+                lastReport = frame;
+                Report(frame);
+            }
+            catch (Exception error)
+            {
+                stopped = true;
+                Mod.Log.Error(error, "prediction check stopped for this session; nothing else is affected");
+            }
+        }
+
+        // Reads every company's money and adds the change since the last frame to what
+        // came in or what went out.
+        private void Sample()
+        {
+            var em = EntityManager;
+            em.CompleteDependencyBeforeRO<Game.Economy.Resources>();
+            em.CompleteDependencyBeforeRO<CompanyStatisticData>();
+            uint frame = simulation.frameIndex;
+            using var entities = companies.ToEntityArray(Allocator.Temp);
+            foreach (var company in entities)
+            {
+                int money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Game.Economy.Resources>(company, true));
+                int counter = em.HasComponent<CompanyStatisticData>(company) ? em.GetComponentData<CompanyStatisticData>(company).m_CurrentCostOfBuyingResources : 0;
+                if (!tracks.TryGetValue(company, out var t))
+                {
+                    if (tracks.Count < MostCompanies) tracks[company] = new Track { Money = money, BuyCounter = counter, Since = frame };
+                    continue;
+                }
+                int delta = money - t.Money;
+                // The game's purchase counter starts again from zero once a day.
+                int bought = counter >= t.BuyCounter ? counter - t.BuyCounter : counter;
+                if (delta > 0) t.In += delta;
+                else if (delta < 0)
+                {
+                    t.Out -= delta;
+                    // Once a day the game pays an eighth of a company's cash to its workers.
+                    if (bought == 0 && t.Money > 0 && -delta * 20L > t.Money && em.HasBuffer<Employee>(company))
+                    {
+                        int staff = em.GetBuffer<Employee>(company, true).Length;
+                        if (staff > 0)
+                        {
+                            int payout = t.Money / (8 * staff) * staff;
+                            if (payout > 0 && Math.Abs(-delta - payout) <= Math.Max(4, payout * 0.04)) t.Dividends -= delta;
+                        }
+                    }
+                }
+                t.Bought += bought;
+                t.Money = money; t.BuyCounter = counter;
+            }
+            if (tracks.Count > 0 && (frame & 4095) == 0)
+                foreach (var gone in tracks.Keys.Where(c => !em.Exists(c)).ToList()) tracks.Remove(gone);
+        }
+
+        private static string Share(Comparison c) => double.IsNaN(c.Ratio) ? "n/a" : c.Ratio.ToString("P0");
+
+        private void Report(uint frame)
+        {
+            EntityManager.CompleteAllTrackedJobs();
+            var em = EntityManager;
+            var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
+            market.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+            var book = market.Book;
+            if (book.LedgerReady) { Businesses(frame, book); Placements(frame, book); }
+            Buildings(frame, economy);
+            Homes(frame, economy);
+        }
+
+        private string KindOf(BusinessBook.CompanyRecord r)
+        {
+            if (r.Commercial) return "shops";
+            if (EntityManager.HasComponent<Game.Companies.ExtractorCompany>(r.Entity)) return "extractors";
+            return EconomyUtils.GetWeight(EntityManager, r.Output, resourceSystem.GetPrefabs()) == 0f ? "offices" : "industry";
+        }
+
+        private void Businesses(uint frame, BusinessBook book)
+        {
+            var groups = new Dictionary<string, Group>();
+            foreach (var r in book.Records)
+            {
+                if (!r.HasLedger || !tracks.TryGetValue(r.Entity, out var t)) continue;
+                uint age = unchecked(frame - t.Since);
+                if (age < ReportEvery) continue;
+                double perDay = GameReads.FramesPerDay / (double)age;
+                string kind = KindOf(r);
+                if (!groups.TryGetValue(kind, out var g)) groups[kind] = g = new Group();
+                var q = r.Ledger;
+                double other = q.Wages + q.Rent + q.Upkeep + q.Fees + q.Tax;
+                double otherOut = (t.Out - t.Bought - t.Dividends) * perDay;
+                g.Count++; g.Staff += r.Workers; g.Jobs += r.MaxWorkers; g.Days += age / (double)GameReads.FramesPerDay;
+                g.Efficiency += r.Efficiency; g.PriceFactor += r.Basis.PriceFactor;
+                g.Revenue.Add(q.Revenue, t.In * perDay);
+                g.Inputs.Add(q.InputCost, t.Bought * perDay);
+                g.Other.Add(other, otherOut);
+                g.Net.Add(q.Margin, (t.In - t.Out + t.Dividends) * perDay);
+                g.Wages += q.Wages; g.Rent += q.Rent; g.Upkeep += q.Upkeep; g.Fees += q.Fees; g.FeesByType += r.FeesByType;
+                g.Tax += q.Tax; g.TaxGame += r.TaxPaid; g.Dividends += t.Dividends * perDay; g.GamePurchases += r.Purchases;
+                if (g.Examples.Count < 2)
+                    g.Examples.Add($"{r.Output} company={GameReads.Id(r.Entity)}, {r.Workers} staff of {r.MaxWorkers} jobs, efficiency {r.Efficiency:F2}" +
+                                   (r.Commercial ? $", price factor {r.Basis.PriceFactor:F2}, own stocking add-on {r.Basis.OwnAddOn:F1} a unit" : "") +
+                                   $", {r.Basis.Units:F0} units a day: revenue predicted {q.Revenue:F0}, received {t.In * perDay:F0}; inputs predicted {q.InputCost:F0} " +
+                                   $"({r.Basis.InputPerUnit:F1} + {r.Basis.InputAddOnPerUnit:F1} a unit), paid {t.Bought * perDay:F0}; " +
+                                   $"wages {q.Wages:F0}, rent {q.Rent:F0}, upkeep {q.Upkeep:F0}, fees {q.Fees:F0}, tax {q.Tax:F0} together {other:F0}, other money out {otherOut:F0}; " +
+                                   $"payout to workers {t.Dividends * perDay:F0}; left predicted {q.Margin:F0}, measured {(t.In - t.Out + t.Dividends) * perDay:F0}");
+            }
+            if (groups.Count == 0) { Mod.Log.Info("prediction-check businesses: none tracked for a quarter day yet"); return; }
+            foreach (var kv in groups.OrderBy(k => k.Key))
+            {
+                var g = kv.Value;
+                Mod.Log.Info($"prediction-check {kv.Key}: {g.Count} companies followed {g.Days / g.Count:F2} days on average, {g.Staff} staff in {g.Jobs} jobs, " +
+                             $"building efficiency {g.Efficiency / g.Count:F2}" + (kv.Key == "shops" ? $", price factor {g.PriceFactor / g.Count:F2}" : "") + "; per day: " +
+                             $"revenue predicted {g.Revenue.Predicted:F0}, received {g.Revenue.Actual:F0} ({Share(g.Revenue)}); " +
+                             $"inputs predicted {g.Inputs.Predicted:F0}, paid {g.Inputs.Actual:F0} ({Share(g.Inputs)}; the game's count for yesterday {g.GamePurchases:F0}); " +
+                             $"wages {g.Wages:F0} + rent {g.Rent:F0} + upkeep {g.Upkeep:F0} + fees {g.Fees:F0} (by building type {g.FeesByType:F0}) + tax {g.Tax:F0} (the game's figure {g.TaxGame:F0}) " +
+                             $"predicted {g.Other.Predicted:F0}, other money out {g.Other.Actual:F0} ({Share(g.Other)}); payout to workers {g.Dividends:F0}; " +
+                             $"left after everything predicted {g.Net.Predicted:F0}, measured {g.Net.Actual:F0}");
+                foreach (var line in g.Examples) Mod.Log.Info("  " + line);
+            }
+        }
+
+        // Companies the mod placed: the quote they were placed on against how they did.
+        private void Placements(uint frame, BusinessBook book)
+        {
+            if (placed.Count == 0) return;
+            var em = EntityManager;
+            var byEntity = new Dictionary<Entity, BusinessBook.CompanyRecord>();
+            foreach (var r in book.Records) byEntity[r.Entity] = r;
+            var revenue = new Comparison(); var net = new Comparison(); var staff = new Comparison(); var costs = new Comparison();
+            int there = 0, gone = 0, elsewhere = 0, young = 0, lines = 0;
+            foreach (var p in placed)
+            {
+                if (!em.Exists(p.Company)) { gone++; continue; }
+                var home = em.HasComponent<PropertyRenter>(p.Company) ? em.GetComponentData<PropertyRenter>(p.Company).m_Property : Entity.Null;
+                if (home != p.Site) { elsewhere++; continue; }
+                there++;
+                if (!tracks.TryGetValue(p.Company, out var t) || !byEntity.TryGetValue(p.Company, out var r)) { young++; continue; }
+                uint age = unchecked(frame - t.Since);
+                if (age < ReportEvery) { young++; continue; }
+                double perDay = GameReads.FramesPerDay / (double)age;
+                var q = p.Quote.Quote;
+                double predictedCosts = q.InputCost + q.Wages + q.Rent + q.Upkeep + q.Fees + q.Tax;
+                double measuredCosts = (t.Out - t.Dividends) * perDay;
+                revenue.Add(q.Revenue, t.In * perDay);
+                costs.Add(predictedCosts, measuredCosts);
+                net.Add(q.Margin, (t.In - t.Out + t.Dividends) * perDay);
+                if (p.Quote.Staff != null) staff.Add(p.Quote.Staff.Filled.Total, r.Workers);
+                if (lines++ < 12)
+                    Mod.Log.Info($"  placed by {p.By}: {(p.Commercial ? "shop" : "company")} {p.Output} company={GameReads.Id(p.Company)}, {age / (double)GameReads.FramesPerDay:F2} days in: " +
+                                 (p.Quote.Staff != null ? $"staff predicted {p.Quote.Staff.Filled.Total:F1} of {p.Quote.Staff.Jobs} jobs, now {r.Workers} of {r.MaxWorkers}; " : $"staff now {r.Workers} of {r.MaxWorkers}; ") +
+                                 $"revenue predicted {q.Revenue:F0}, received {t.In * perDay:F0}; costs predicted {predictedCosts:F0} " +
+                                 $"(inputs {q.InputCost:F0}, wages {q.Wages:F0}, rent {q.Rent:F0}, upkeep {q.Upkeep:F0}, fees {q.Fees:F0}, tax {q.Tax:F0}), money out {measuredCosts:F0}; " +
+                                 $"left predicted {q.Margin:F0}, measured {(t.In - t.Out + t.Dividends) * perDay:F0}; by its state now the rules give {(r.HasLedger ? r.Ledger.Margin.ToString("F0") : "n/a")}");
+            }
+            Mod.Log.Info($"prediction-check placements: {placed.Count} placed by the mod; {there} still at their site, {elsewhere} not there, {gone} gone, {young} followed under a quarter day; " +
+                         $"of {revenue.Count} followed longer, per day: revenue predicted {revenue.Predicted:F0}, received {revenue.Actual:F0} ({Share(revenue)}); " +
+                         $"costs predicted {costs.Predicted:F0}, money out {costs.Actual:F0} ({Share(costs)}); left predicted {net.Predicted:F0}, measured {net.Actual:F0}; " +
+                         $"staff predicted {staff.Predicted:F0}, now {staff.Actual:F0} ({Share(staff)})");
+        }
+
+        private static int HouseholdsIn(EntityManager em, Entity building)
+        {
+            int n = 0;
+            if (em.HasBuffer<Renter>(building))
+                foreach (var r in em.GetBuffer<Renter>(building, true))
+                    if (em.HasComponent<Household>(r.m_Renter)) n++;
+            return n;
+        }
+
+        // Buildings the construction gate judged: did they fill, and at what rent.
+        private void Buildings(uint frame, EconomyParameterData economy)
+        {
+            if (judged.Count == 0) return;
+            var em = EntityManager;
+            using var entities = buildings.ToEntityArray(Allocator.Temp);
+            using var transforms = buildings.ToComponentDataArray<Transform>(Allocator.Temp);
+            foreach (var j in judged)
+            {
+                if (j.Building != Entity.Null && em.Exists(j.Building)) continue;
+                j.Building = Entity.Null;
+                for (int i = 0; i < entities.Length; i++)
+                    if (math.distancesq(transforms[i].m_Position.xz, j.Position.xz) < 9f) { j.Building = entities[i]; break; }
+            }
+            foreach (bool homes in new[] { true, false })
+            {
+                foreach (bool verdict in new[] { true, false })
+                {
+                    var set = judged.Where(j => j.Kind.StartsWith("residential") == homes && j.Build == verdict).ToList();
+                    if (set.Count == 0) continue;
+                    int standing = 0, building = 0, missing = 0, full = 0, units = 0, taken = 0, rentCovered = 0, lines = 0;
+                    double fill = 0, rent = 0, oldDays = 0;
+                    var detail = new List<string>();
+                    foreach (var j in set)
+                    {
+                        if (j.Building == Entity.Null) { missing++; continue; }
+                        if (em.HasComponent<UnderConstruction>(j.Building)) { building++; continue; }
+                        standing++;
+                        var data = em.GetComponentData<Building>(j.Building);
+                        var prefab = em.GetComponentData<PrefabRef>(j.Building).m_Prefab;
+                        double asking = GameReads.RentPerUnit(em, prefab, GameReads.LandValueOf(em, data.m_RoadEdge), economy);
+                        int has, of;
+                        if (homes)
+                        {
+                            of = em.HasComponent<BuildingPropertyData>(prefab) ? em.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential) : j.Units;
+                            has = HouseholdsIn(em, j.Building);
+                        }
+                        else
+                        {
+                            of = 1; has = 0;
+                            if (em.HasBuffer<Renter>(j.Building))
+                                foreach (var r in em.GetBuffer<Renter>(j.Building, true))
+                                    if (em.HasComponent<CompanyData>(r.m_Renter)) has = 1;
+                        }
+                        units += of; taken += has; if (has >= of) full++;
+                        fill += j.FillPrice; rent += asking; if (j.FillPrice >= asking) rentCovered++;
+                        double days = unchecked(frame - j.Frame) / (double)GameReads.FramesPerDay;
+                        oldDays += days;
+                        if (lines++ < 6)
+                            detail.Add($"{j.Kind} at ({j.Position.x:F0}, {j.Position.z:F0}), judged {days:F2} days ago: fill price {j.FillPrice:F0} against floor rent {j.FloorRent:F0}; " +
+                                       $"asking rent now {asking:F0}; {has} of {of} {(homes ? "homes" : "premises")} taken");
+                    }
+                    string what = homes ? "homes" : "premises";
+                    Mod.Log.Info($"prediction-check {(homes ? "home" : "business")} buildings the gate {(set[0].Applied ? "" : "would have ")}{(verdict ? "let through" : "turned down")}: {set.Count} judged; " +
+                                 $"{standing} standing, {building} still being built, {missing} not built; of those standing, {full} full, {taken} of {units} {what} taken, " +
+                                 $"judged {(standing > 0 ? oldDays / standing : 0):F2} days ago on average; average fill price {(standing > 0 ? fill / standing : 0):F0} against asking rent now {(standing > 0 ? rent / standing : 0):F0}; " +
+                                 $"fill price covers the asking rent at {rentCovered} of {standing}");
+                    foreach (var line in detail) Mod.Log.Info("  " + line);
+                }
+            }
+        }
+
+        // The move-in projection's pick of which free homes get taken, against where
+        // households then moved in.
+        private void Homes(uint frame, EconomyParameterData economy)
+        {
+            var em = EntityManager;
+            if (forecast != null && forecast.Count > 0)
+            {
+                int free = 0, picked = 0, pickedFree = 0, pickedHomes = 0, moved = 0, movedIntoPicked = 0, gotSome = 0, both = 0;
+                foreach (var f in forecast)
+                {
+                    if (!em.Exists(f.Building)) continue;
+                    int gained = Math.Max(0, Math.Min(f.Free, HouseholdsIn(em, f.Building) - f.Households));
+                    free += f.Free; moved += gained;
+                    if (gained > 0) gotSome++;
+                    if (f.Taken > 0)
+                    {
+                        picked++; pickedFree += f.Free; pickedHomes += f.Taken; movedIntoPicked += gained;
+                        if (gained > 0) both++;
+                    }
+                }
+                double days = unchecked(frame - forecastFrame) / (double)GameReads.FramesPerDay;
+                double byChance = free > 0 ? moved * (double)pickedFree / free : 0;
+                Mod.Log.Info($"prediction-check homes: {days:F2} days ago {forecast.Count} buildings had {free} free homes and the projection had recent seekers take {pickedHomes} of them in {picked} buildings; " +
+                             $"since then {moved} were taken in {gotSome} buildings, {movedIntoPicked} of them in buildings the projection picked ({both} buildings in common); " +
+                             $"spread evenly over the free homes, {byChance:F1} would have gone to the picked buildings");
+            }
+            forecast = null;
+            var view = housing.Build(economy);
+            if (view == null || view.Seekers.Count == 0 || view.Options.Count == 0) return;
+            var taken = HomeMarket.Project(view.Seekers, view.Options, view.Score);
+            forecast = new List<HomeForecast>();
+            for (int o = 0; o < view.Options.Count; o++)
+            {
+                var building = view.Buildings[o];
+                if (em.HasComponent<UnderConstruction>(building)) continue;
+                forecast.Add(new HomeForecast { Building = building, Free = view.Options[o].Units, Households = HouseholdsIn(em, building), Taken = taken[o] });
+            }
+            forecastFrame = frame;
+        }
+    }
+}

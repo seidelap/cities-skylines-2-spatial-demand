@@ -1,16 +1,21 @@
 using System;
 using System.Collections.Generic;
 using Game;
+using Game.Agents;
 using Game.Buildings;
+using Game.Citizens;
+using Game.City;
 using Game.Common;
 using Game.Companies;
 using Game.Economy;
 using Game.Prefabs;
+using Game.Simulation;
 using Game.Tools;
 using SpatialDemand.Core;
 using Unity.Collections;
 using Unity.Entities;
 using Transform = Game.Objects.Transform;
+using UnderConstruction = Game.Objects.UnderConstruction;
 
 namespace SpatialDemand.Mod
 {
@@ -35,6 +40,23 @@ namespace SpatialDemand.Mod
             public float CurvePos;
             public int Workers, MaxWorkers, Level;
             public double ProjectedMargin;
+            // For quotes that follow the game's accounts: the company's day by the
+            // game's settlement rules, from the state it is in now.
+            public Entity Building;
+            public int Renters;
+            public bool HasLedger;
+            public LedgerBasis Basis;
+            public SiteQuote Ledger;
+            // The building's efficiency with every factor, and with only the factors
+            // that belong to the place (not to this company's staff or stock).
+            public double Efficiency, PlaceEfficiency;
+            // Wages by job level alone, as the game's statistics and tax formula count them.
+            public double FormulaWages;
+            // The game's own running figures: tax per day, money spent buying yesterday.
+            public double TaxPaid, Purchases;
+            // Fees worked out from the building type instead of its meters, to check
+            // the estimate used for a building that is not occupied yet.
+            public double FeesByType;
         }
 
         // Where a quote is for: a position, its rent, and the building and street there.
@@ -44,6 +66,8 @@ namespace SpatialDemand.Mod
             public double Rent;
             public Entity BuildingPrefab, Edge;
             public float CurvePos;
+            // The building itself where it exists already; none for a proposal.
+            public Entity Building;
         }
 
         public struct Profile
@@ -56,6 +80,9 @@ namespace SpatialDemand.Mod
             // The same, worked out by the staffing projection's formulas from the staff
             // those companies have now, so it compares like with like.
             public double ProjectedMargin;
+            // For quotes that follow the game's accounts: the kind's usual staff, the
+            // wages it pays, and its usual margin by the game's settlement rules.
+            public double Workers, PaidWages, LedgerMargin;
         }
 
         private struct Transport { public float X, Z, PerUnit; }
@@ -63,8 +90,14 @@ namespace SpatialDemand.Mod
         private EntityQuery companies;
         private ResourceSystem resourceSystem = null!;
         private LabourMarket labour = null!;
+        private CitySystem citySystem = null!;
+        private TaxSystem taxSystem = null!;
         private EconomyParameterData economy;
-        private bool staffingReady;
+        private bool staffingReady, ledgerReady;
+        private float feeElectricity, feeWater, feeGarbage;
+        // What sellers charged on top of the price, where buyers of each input are.
+        private readonly Dictionary<Resource, List<Transport>> paid = new Dictionary<Resource, List<Transport>>();
+        private readonly Dictionary<(bool, float, float, float), double> efficiencyAround = new Dictionary<(bool, float, float, float), double>();
         private readonly List<CompanyRecord> records = new List<CompanyRecord>();
         private readonly Dictionary<Resource, List<Transport>> transport = new Dictionary<Resource, List<Transport>>();
         private readonly Dictionary<Entity, Profile> byPrefab = new Dictionary<Entity, Profile>();
@@ -86,6 +119,8 @@ namespace SpatialDemand.Mod
             base.OnCreate();
             resourceSystem = World.GetOrCreateSystemManaged<ResourceSystem>();
             labour = World.GetOrCreateSystemManaged<LabourMarket>();
+            citySystem = World.GetOrCreateSystemManaged<CitySystem>();
+            taxSystem = World.GetOrCreateSystemManaged<TaxSystem>();
             companies = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<PropertyRenter>() },
@@ -108,14 +143,20 @@ namespace SpatialDemand.Mod
         {
             records.Clear(); transport.Clear(); byPrefab.Clear(); byOutput.Clear(); bySector.Clear(); citySales.Clear();
             cityHouseholds = null; around.Clear(); sellersAround.Clear();
-            staffingReady = false;
+            paid.Clear(); efficiencyAround.Clear();
+            staffingReady = false; ledgerReady = false;
         }
 
         // Whether quotes use the staffing projection.
         public static CapabilityMode StaffingMode => Mod.Settings?.StaffingInQuotes ?? CapabilityMode.Off;
+        // Whether quotes follow the game's accounts. The prediction check needs the
+        // same figures, so it turns the reading on without changing any quote.
+        public static CapabilityMode LedgerMode => Mod.Settings?.LedgerQuotes ?? CapabilityMode.Off;
+        private static bool LedgerWanted => LedgerMode != CapabilityMode.Off || Mod.Settings?.PredictionCheck == DiagnosticMode.Observe;
         public LabourMarket Labour => labour;
         public EconomyParameterData Economy => economy;
         public bool StaffingReady => staffingReady;
+        public bool LedgerReady => ledgerReady;
 
         public void Refresh(uint frame)
         {
@@ -125,11 +166,21 @@ namespace SpatialDemand.Mod
             var outputSums = new Dictionary<(Resource, bool), Profile>();
             var sectorSums = new Dictionary<bool, Profile>();
             var economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
-            if (StaffingMode != CapabilityMode.Off && !economyQuery.IsEmptyIgnoreFilter)
+            bool haveEconomy = !economyQuery.IsEmptyIgnoreFilter;
+            if (haveEconomy) economy = economyQuery.GetSingleton<EconomyParameterData>();
+            if (StaffingMode != CapabilityMode.Off && haveEconomy)
             {
-                economy = economyQuery.GetSingleton<EconomyParameterData>();
                 labour.Refresh(frame);
                 staffingReady = true;
+            }
+            var city = citySystem.City;
+            if (LedgerWanted && haveEconomy && city != Entity.Null && em.HasBuffer<ServiceFee>(city))
+            {
+                var fees = em.GetBuffer<ServiceFee>(city, true);
+                feeElectricity = ServiceFeeSystem.GetFee(PlayerResource.Electricity, fees);
+                feeWater = ServiceFeeSystem.GetFee(PlayerResource.Water, fees);
+                feeGarbage = ServiceFeeSystem.GetFee(PlayerResource.Garbage, fees);
+                ledgerReady = true;
             }
             using var entities = companies.ToEntityArray(Allocator.Temp);
             foreach (var company in entities)
@@ -158,6 +209,8 @@ namespace SpatialDemand.Mod
                     var building = em.GetComponentData<Building>(property);
                     record.Edge = building.m_RoadEdge; record.CurvePos = building.m_CurvePosition;
                 }
+                record.Building = property;
+                if (ledgerReady) ReadAccounts(company, ref record);
                 if (em.HasComponent<CompanyStatisticData>(company))
                 {
                     var s = em.GetComponentData<CompanyStatisticData>(company);
@@ -190,11 +243,9 @@ namespace SpatialDemand.Mod
             {
                 var record = records[i];
                 if (!record.HasStatistics) continue;
-                if (staffingReady)
-                {
-                    record.ProjectedMargin = ProjectedMarginOf(record);
-                    records[i] = record;
-                }
+                if (staffingReady) record.ProjectedMargin = ProjectedMarginOf(record);
+                if (ledgerReady) SettleAccounts(ref record);
+                records[i] = record;
                 Accumulate(prefabSums, record.Prefab, record);
                 Accumulate(outputSums, (record.Output, record.Commercial), record);
                 Accumulate(sectorSums, record.Commercial, record);
@@ -209,6 +260,7 @@ namespace SpatialDemand.Mod
         {
             sums.TryGetValue(key, out var p);
             p.Income += r.Income; p.InputCost += r.InputCost; p.Wages += r.Wages; p.Rent += r.Rent; p.ProjectedMargin += r.ProjectedMargin; p.Count++;
+            p.Workers += r.Workers; p.PaidWages += r.Basis.Wages; p.LedgerMargin += r.Ledger.Margin;
             sums[key] = p;
         }
 
@@ -217,6 +269,8 @@ namespace SpatialDemand.Mod
             Income = sum.Income / Math.Max(1, sum.Count), InputCost = sum.InputCost / Math.Max(1, sum.Count),
             Wages = sum.Wages / Math.Max(1, sum.Count), Rent = sum.Rent / Math.Max(1, sum.Count), Count = sum.Count, Source = source,
             ProjectedMargin = sum.ProjectedMargin / Math.Max(1, sum.Count),
+            Workers = sum.Workers / Math.Max(1, sum.Count), PaidWages = sum.PaidWages / Math.Max(1, sum.Count),
+            LedgerMargin = sum.LedgerMargin / Math.Max(1, sum.Count),
         };
 
         // What a company makes by the projection's formulas from the staff it has now:
@@ -301,6 +355,8 @@ namespace SpatialDemand.Mod
             public double TypicalMargin;
             // Set when the quote came from the staffing projection.
             public LabourMarket.Projection? Staff;
+            // Set when the quote follows the game's accounts.
+            public LedgerBasis? Basis;
             public double Advantage => Quote.Margin - TypicalMargin;
             public double GrossAdvantage => Quote.Gross - TypicalMargin;
         }
@@ -310,7 +366,7 @@ namespace SpatialDemand.Mod
         // applied (or asked for), revenue, inputs and wages follow the staff the business
         // could expect there, and it is compared with its kind on the same footing.
         public bool TryQuote(Entity prefab, IndustrialProcessData process, bool commercial, Place place,
-            float radius, IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> sites, out Explained result, bool? staffing = null)
+            float radius, IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> sites, out Explained result, bool? staffing = null, bool? ledger = null)
         {
             float x = place.X, z = place.Z;
             double rent = place.Rent;
@@ -367,9 +423,10 @@ namespace SpatialDemand.Mod
                 TypicalMargin = profile.TypicalMargin,
             };
             bool project = staffing ?? StaffingMode == CapabilityMode.Apply;
+            LabourMarket.Projection? staff = null;
             if (project && staffingReady && place.BuildingPrefab != Entity.Null)
             {
-                var staff = labour.Project(prefab, process, commercial, place.BuildingPrefab, place.Edge, place.CurvePos, economy);
+                staff = labour.Project(prefab, process, commercial, place.BuildingPrefab, place.Edge, place.CurvePos, economy);
                 if (staff != null)
                 {
                     double salesRevenue = commercial ? SalesRevenue(output, expected) : double.NaN;
@@ -379,7 +436,279 @@ namespace SpatialDemand.Mod
                     result.Staff = staff;
                 }
             }
+            bool follow = ledger ?? LedgerMode == CapabilityMode.Apply;
+            if (follow && ledgerReady && place.BuildingPrefab != Entity.Null && EntityManager.HasComponent<WorkplaceData>(prefab))
+            {
+                // What customers near the site would buy, in units, from the same figures.
+                double demand = commercial && MarketPrice(output) > 0 ? revenue / MarketPrice(output) : double.NaN;
+                var basis = BasisAt(prefab, process, commercial, place, radius, profile, demand, staff);
+                result.Quote = Ledger.Day(basis);
+                result.TypicalMargin = profile.LedgerMargin;
+                result.Basis = basis;
+            }
             return true;
+        }
+
+        private static bool Resells(IndustrialProcessData process) =>
+            process.m_Input1.m_Resource == process.m_Output.m_Resource && process.m_Input2.m_Resource == Resource.NoResource &&
+            process.m_Input1.m_Amount == process.m_Output.m_Amount;
+
+        // The tax rate the game applies to a company's product. Its processing step
+        // uses the industrial rate for offices too.
+        private double TaxPercent(Resource output, bool commercial)
+        {
+            if (EconomyUtils.GetResourceIndex(output) < 0) return 0;
+            var rates = taxSystem.GetTaxRates();
+            return commercial ? TaxSystem.GetCommercialTaxRate(output, rates) : TaxSystem.GetIndustrialTaxRate(output, rates);
+        }
+
+        // Inputs for one unit of output at producer prices, and the add-on per unit
+        // from the given add-on for each input.
+        private (double perUnit, double addOn) InputsPerUnit(IndustrialProcessData process, double addOn1, double addOn2)
+        {
+            double made = process.m_Output.m_Amount;
+            if (!(made > 0)) return (0, 0);
+            double a1 = process.m_Input1.m_Resource == Resource.NoResource ? 0 : process.m_Input1.m_Amount / made;
+            double a2 = process.m_Input2.m_Resource == Resource.NoResource ? 0 : process.m_Input2.m_Amount / made;
+            return (a1 * Price(process.m_Input1.m_Resource) + a2 * Price(process.m_Input2.m_Resource), a1 * Math.Max(0, addOn1) + a2 * Math.Max(0, addOn2));
+        }
+
+        private static double NearbyAverage(Dictionary<Resource, List<Transport>> source, Resource resource, float x, float z, float radius, bool cityFallback)
+        {
+            if (!source.TryGetValue(resource, out var list) || list.Count == 0) return 0;
+            double sum = 0, weight = 0, all = 0;
+            foreach (var t in list)
+            {
+                all += t.PerUnit;
+                double dx = t.X - x, dz = t.Z - z;
+                double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                if (w <= 0) continue;
+                sum += w * t.PerUnit; weight += w;
+            }
+            if (weight > 0) return sum / weight;
+            return cityFallback ? all / list.Count : 0;
+        }
+
+        // The seller's add-on that buyers of an input near a place have been paying:
+        // nothing from a factory or extractor, something from a warehouse or from outside.
+        private double NearbyPaid(Resource input, float x, float z, float radius) =>
+            input == Resource.NoResource ? 0 : NearbyAverage(paid, input, x, z, radius, cityFallback: true);
+
+        private static readonly EfficiencyFactor[] OwnFactors =
+        {
+            EfficiencyFactor.NotEnoughEmployees, EfficiencyFactor.SickEmployees, EfficiencyFactor.EmployeeHappiness, EfficiencyFactor.LackResources,
+        };
+
+        private (double all, double place) EfficiencyOf(Entity building)
+        {
+            var em = EntityManager;
+            if (building == Entity.Null || !em.HasBuffer<Efficiency>(building)) return (1, 1);
+            double all = 1, place = 1;
+            foreach (var e in em.GetBuffer<Efficiency>(building, true))
+            {
+                double f = Math.Max(0, e.m_Efficiency);
+                all *= f;
+                if (Array.IndexOf(OwnFactors, e.m_Factor) < 0) place *= f;
+            }
+            return (all, place);
+        }
+
+        // The efficiency a building near a place gets from the place itself (power,
+        // water, services, city bonuses), from the occupied company buildings around it.
+        private double EfficiencyAt(float x, float z, float radius, bool commercial)
+        {
+            if (efficiencyAround.TryGetValue((commercial, x, z, radius), out double known)) return known;
+            double sum = 0, weight = 0, all = 0; int n = 0;
+            foreach (var r in records)
+            {
+                if (r.Commercial != commercial || !(r.PlaceEfficiency > 0)) continue;
+                all += r.PlaceEfficiency; n++;
+                double dx = r.X - x, dz = r.Z - z;
+                double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                if (w <= 0) continue;
+                sum += w * r.PlaceEfficiency; weight += w;
+            }
+            double result = weight > 0 ? sum / weight : n > 0 ? all / n : 1;
+            efficiencyAround[(commercial, x, z, radius)] = result;
+            return result;
+        }
+
+        // City fees for power, water, sewage and garbage that one renter of a building
+        // pays in a day. From the building's meters when it is running, otherwise from
+        // what its type is rated to use.
+        private double FeesOf(Entity building, Entity buildingPrefab, int renters, bool metered)
+        {
+            var em = EntityManager;
+            if (buildingPrefab == Entity.Null || !em.HasComponent<ConsumptionData>(buildingPrefab)) return 0;
+            var rated = em.GetComponentData<ConsumptionData>(buildingPrefab);
+            double power = rated.m_ElectricityConsumption, water = 2.0 * rated.m_WaterConsumption;
+            if (metered && building != Entity.Null)
+            {
+                if (em.HasComponent<ElectricityConsumer>(building)) power = em.GetComponentData<ElectricityConsumer>(building).m_FulfilledConsumption;
+                if (em.HasComponent<WaterConsumer>(building))
+                {
+                    var w = em.GetComponentData<WaterConsumer>(building);
+                    water = w.m_FulfilledFresh + w.m_FulfilledSewage;
+                }
+            }
+            int share = Math.Max(1, renters);
+            double garbage = rated.m_GarbageAccumulation * feeGarbage;
+            bool mixed = em.HasComponent<BuildingPropertyData>(buildingPrefab) && PropertyUtils.IsMixedBuilding(em.GetComponentData<BuildingPropertyData>(buildingPrefab));
+            garbage = mixed ? garbage * economy.m_MixedBuildingCompanyRentPercentage : garbage / share;
+            return (power * feeElectricity + water * feeWater) / share + garbage;
+        }
+
+        private int UpkeepOf(Entity buildingPrefab) =>
+            buildingPrefab != Entity.Null && EntityManager.HasComponent<ConsumptionData>(buildingPrefab)
+                ? EntityManager.GetComponentData<ConsumptionData>(buildingPrefab).m_Upkeep : 0;
+
+        // Renters sharing a building's bills once one more company is in it.
+        private int RentersWith(Place place)
+        {
+            var em = EntityManager;
+            bool standing = place.Building != Entity.Null && em.Exists(place.Building) && !em.HasComponent<UnderConstruction>(place.Building);
+            if (standing && em.HasBuffer<Renter>(place.Building)) return em.GetBuffer<Renter>(place.Building, true).Length + 1;
+            if (!em.HasComponent<BuildingPropertyData>(place.BuildingPrefab)) return 1;
+            var property = em.GetComponentData<BuildingPropertyData>(place.BuildingPrefab);
+            return PropertyUtils.IsMixedBuilding(property) ? property.m_ResidentialProperties + 1 : 1;
+        }
+
+        // First reading of a company's accounts: what can be read from the company and
+        // its building alone.
+        private void ReadAccounts(Entity company, ref CompanyRecord record)
+        {
+            var em = EntityManager;
+            var process = record.Process;
+            var output = record.Output;
+            var basis = new LedgerBasis { Shop = record.Commercial, Resells = record.Commercial && Resells(process), PriceFactor = 1 };
+            record.Renters = em.HasBuffer<Renter>(record.Building) ? Math.Max(1, em.GetBuffer<Renter>(record.Building, true).Length) : 1;
+            (record.Efficiency, record.PlaceEfficiency) = EfficiencyOf(record.Building);
+            if (record.Commercial && em.HasComponent<ServiceAvailable>(company) && em.HasComponent<ServiceCompanyData>(record.Prefab))
+            {
+                int most = em.GetComponentData<ServiceCompanyData>(record.Prefab).m_MaxService;
+                if (most > 0) basis.PriceFactor = EconomyUtils.GetServicePriceMultiplier(em.GetComponentData<ServiceAvailable>(company).m_ServiceAvailable, most);
+            }
+            if (basis.Resells && em.HasBuffer<TradeCost>(company))
+                basis.OwnAddOn = Math.Max(0, EconomyUtils.GetTradeCost(output, em.GetBuffer<TradeCost>(company, true)).m_BuyCost);
+
+            // What the seller it last bought from charges on top of the price.
+            double known1 = double.NaN, known2 = double.NaN;
+            if (em.HasComponent<BuyingCompany>(company))
+            {
+                var partner = em.GetComponentData<BuyingCompany>(company).m_LastTradePartner;
+                if (partner != Entity.Null && em.Exists(partner))
+                {
+                    Resource sells = Resource.NoResource;
+                    bool anything = em.HasComponent<Game.Objects.OutsideConnection>(partner) || em.HasComponent<Game.Companies.StorageCompany>(partner);
+                    if (!anything && em.HasComponent<PrefabRef>(partner))
+                    {
+                        var partnerPrefab = em.GetComponentData<PrefabRef>(partner).m_Prefab;
+                        if (em.HasComponent<IndustrialProcessData>(partnerPrefab)) sells = em.GetComponentData<IndustrialProcessData>(partnerPrefab).m_Output.m_Resource;
+                    }
+                    bool hasCosts = em.HasBuffer<TradeCost>(partner);
+                    double AddOn(Resource input)
+                    {
+                        if (input == Resource.NoResource) return double.NaN;
+                        if (!hasCosts) return anything || sells == input ? 0 : double.NaN;
+                        var costs = em.GetBuffer<TradeCost>(partner, true);
+                        bool listed = false;
+                        for (int i = 0; i < costs.Length; i++) if (costs[i].m_Resource == input) { listed = true; break; }
+                        if (!(sells == input || (anything && listed))) return double.NaN;
+                        return Math.Max(0, EconomyUtils.GetTradeCost(input, costs).m_BuyCost);
+                    }
+                    known1 = AddOn(process.m_Input1.m_Resource);
+                    known2 = AddOn(process.m_Input2.m_Resource);
+                    foreach (var (input, value) in new[] { (process.m_Input1.m_Resource, known1), (process.m_Input2.m_Resource, known2) })
+                    {
+                        if (double.IsNaN(value)) continue;
+                        if (!paid.TryGetValue(input, out var list)) paid[input] = list = new List<Transport>();
+                        list.Add(new Transport { X = record.X, Z = record.Z, PerUnit = (float)value });
+                    }
+                }
+            }
+            // Held until every company is read: an input with no known seller takes the
+            // figure buyers near the company pay.
+            basis.InputPerUnit = known1; basis.InputAddOnPerUnit = known2;
+
+            double wages = 0, formula = 0;
+            if (em.HasBuffer<Employee>(company))
+                foreach (var employee in em.GetBuffer<Employee>(company, true))
+                {
+                    int wage = economy.GetWage(employee.m_Level);
+                    formula += wage;
+                    bool commuter = em.HasComponent<HouseholdMember>(employee.m_Worker) &&
+                                    em.HasComponent<CommuterHousehold>(em.GetComponentData<HouseholdMember>(employee.m_Worker).m_Household);
+                    wages += commuter ? Math.Round(wage * economy.m_CommuterWageMultiplier) : wage;
+                }
+            basis.Wages = wages; basis.FormulaWages = formula;
+            record.FormulaWages = formula;
+            basis.Rent = em.GetComponentData<PropertyRenter>(company).m_Rent;
+            basis.Upkeep = Ledger.Upkeep(UpkeepOf(record.BuildingPrefab), record.Renters);
+            basis.Fees = FeesOf(record.Building, record.BuildingPrefab, record.Renters, metered: true);
+            record.FeesByType = FeesOf(record.Building, record.BuildingPrefab, record.Renters, metered: false);
+            basis.TaxPercent = TaxPercent(output, record.Commercial);
+            if (em.HasComponent<TaxPayer>(company)) record.TaxPaid = em.GetComponentData<TaxPayer>(company).m_AverageTaxPaid;
+            if (em.HasComponent<CompanyStatisticData>(company)) record.Purchases = em.GetComponentData<CompanyStatisticData>(company).m_MonthlyCostBuyingResources;
+            record.Basis = basis;
+        }
+
+        // Second reading, once every company is known: units, prices and the day.
+        private void SettleAccounts(ref CompanyRecord record)
+        {
+            var basis = record.Basis;
+            var process = record.Process;
+            float radius = Mod.Settings?.NearbyRadiusMetres ?? 500;
+            double known1 = basis.InputPerUnit, known2 = basis.InputAddOnPerUnit;
+            double addOn1 = double.IsNaN(known1) ? NearbyPaid(process.m_Input1.m_Resource, record.X, record.Z, radius) : known1;
+            double addOn2 = double.IsNaN(known2) ? NearbyPaid(process.m_Input2.m_Resource, record.X, record.Z, radius) : known2;
+            (basis.InputPerUnit, basis.InputAddOnPerUnit) = InputsPerUnit(process, addOn1, addOn2);
+            basis.ProducerPrice = Price(record.Output);
+            basis.RetailMarkup = record.Commercial ? Math.Max(0, MarketPrice(record.Output) - basis.ProducerPrice) : 0;
+            // The game's income figure is output for the day at the price it sells at.
+            double price = record.Commercial ? MarketPrice(record.Output) : basis.ProducerPrice;
+            basis.Units = price > 0 ? record.Income / price : 0;
+            basis.Capacity = record.Commercial
+                ? Math.Max(basis.Units, labour.ProductionAt(record.Prefab, process, true, record.Workers, Math.Max(1, record.Level), economy) * record.Efficiency)
+                : basis.Units;
+            record.Basis = basis;
+            record.Ledger = Ledger.Day(basis);
+            record.HasLedger = true;
+        }
+
+        // The basis for a business type that is not at a place yet: the staff it could
+        // expect or its kind's usual staff, what they could make or serve given the
+        // efficiency buildings get around there, what customers near it would buy, and
+        // the bills of the building.
+        private LedgerBasis BasisAt(Entity prefab, IndustrialProcessData process, bool commercial, Place place, float radius,
+            Profile profile, double demandUnits, LabourMarket.Projection? staff)
+        {
+            var output = process.m_Output.m_Resource;
+            int level = LabourMarket.LevelOf(EntityManager, place.BuildingPrefab);
+            int workers = staff != null ? staff.Workers : (int)Math.Round(profile.Workers);
+            var basis = new LedgerBasis { Shop = commercial, Resells = commercial && Resells(process), PriceFactor = 1 };
+            basis.Capacity = labour.ProductionAt(prefab, process, commercial, workers, level, economy) * EfficiencyAt(place.X, place.Z, radius, commercial);
+            basis.ProducerPrice = Price(output);
+            if (commercial)
+            {
+                basis.RetailMarkup = Math.Max(0, MarketPrice(output) - basis.ProducerPrice);
+                double demand = double.IsNaN(demandUnits) ? basis.Capacity : Math.Max(0, demandUnits);
+                basis.Units = Math.Min(demand, basis.Capacity);
+                basis.PriceFactor = Ledger.PriceFactor(basis.Capacity > 0 ? demand / basis.Capacity : 0);
+                // The stocking cost shops of this product record near here, which the
+                // game adds to what their customers pay.
+                if (basis.Resells) basis.OwnAddOn = NearbyTransport(output, place.X, place.Z, radius);
+            }
+            else basis.Units = basis.Capacity;
+            (basis.InputPerUnit, basis.InputAddOnPerUnit) = InputsPerUnit(process,
+                NearbyPaid(process.m_Input1.m_Resource, place.X, place.Z, radius), NearbyPaid(process.m_Input2.m_Resource, place.X, place.Z, radius));
+            basis.Wages = staff != null ? staff.WageBillPaid : profile.PaidWages;
+            basis.FormulaWages = staff != null ? staff.WageBill : profile.Wages;
+            basis.Rent = place.Rent;
+            int renters = RentersWith(place);
+            basis.Upkeep = Ledger.Upkeep(UpkeepOf(place.BuildingPrefab), renters);
+            basis.Fees = FeesOf(Entity.Null, place.BuildingPrefab, renters, metered: false);
+            basis.TaxPercent = TaxPercent(output, commercial);
+            return basis;
         }
     }
 }

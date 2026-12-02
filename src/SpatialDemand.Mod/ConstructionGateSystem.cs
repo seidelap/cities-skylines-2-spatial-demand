@@ -22,6 +22,7 @@ namespace SpatialDemand.Mod
     public partial class ConstructionGateSystem : CapabilitySystem
     {
         private ProposalEvaluator evaluator = null!;
+        private PredictionCheckSystem check = null!;
         private SimulationSystem simulation = null!;
         private EntityQuery children;
         internal bool ForcedBatch;
@@ -38,6 +39,7 @@ namespace SpatialDemand.Mod
         {
             base.OnCreate();
             evaluator = World.GetOrCreateSystemManaged<ProposalEvaluator>();
+            check = World.GetOrCreateSystemManaged<PredictionCheckSystem>();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             children = GetEntityQuery(ComponentType.ReadOnly<OwnerDefinition>(), ComponentType.ReadOnly<CreationDefinition>());
         }
@@ -76,6 +78,7 @@ namespace SpatialDemand.Mod
                 judged++;
                 reasons.TryGetValue(j.Reason, out int n); reasons[j.Reason] = n + 1;
                 if (j.Build) built++; else { rejected++; rejectedNow.Add(j.Definition); }
+                check.NoteJudgement(j, apply);
                 // A lot the game proposes again soon after is decided the same way, quietly.
                 if (!j.Repeat || j.Build)
                     Mod.Log.Info($"construction {(apply ? (j.Build ? "build" : "reject") : (j.Build ? "would build" : "would reject"))}{(forced ? " (past the demand bars)" : "")}{(j.Repeat ? " (same lot again)" : "")}: {ProposalEvaluator.Describe(j)}");

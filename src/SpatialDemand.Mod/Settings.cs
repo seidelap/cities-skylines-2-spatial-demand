@@ -13,8 +13,8 @@ namespace SpatialDemand.Mod
     // One group per capability, each with its own mode, plus the shared estimates. Off
     // always means the game decides, as without the mod.
     [FileLocation("SpatialDemand")]
-    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, StaffingGroup, SharedGroup, SiteRecordsGroup)]
-    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, StaffingGroup, SharedGroup, SiteRecordsGroup)]
+    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, StaffingGroup, LedgerGroup, SharedGroup, SiteRecordsGroup, CheckGroup)]
+    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, DisplayGroup, EntryGroup, TradeGroup, WagesGroup, StaffingGroup, LedgerGroup, SharedGroup, SiteRecordsGroup, CheckGroup)]
     public sealed class Settings : ModSetting
     {
         public const string Section = "Main";
@@ -28,6 +28,8 @@ namespace SpatialDemand.Mod
         public const string TradeGroup = "Trade";
         public const string WagesGroup = "Wages";
         public const string StaffingGroup = "Staffing";
+        public const string LedgerGroup = "Ledger";
+        public const string CheckGroup = "Check";
 
         public Settings(IMod mod) : base(mod) { SetDefaults(); }
 
@@ -95,6 +97,9 @@ namespace SpatialDemand.Mod
         [SettingsUISection(Section, StaffingGroup)]
         public CapabilityMode StaffingInQuotes { get; set; }
 
+        [SettingsUISection(Section, LedgerGroup)]
+        public CapabilityMode LedgerQuotes { get; set; }
+
         [SettingsUISection(Section, SharedGroup)]
         [SettingsUISlider(min = 100, max = 2000, step = 50)]
         public int NearbyRadiusMetres { get; set; }
@@ -107,6 +112,9 @@ namespace SpatialDemand.Mod
 
         [SettingsUISection(Section, SiteRecordsGroup)]
         public DiagnosticMode SiteRecords { get; set; }
+
+        [SettingsUISection(Section, CheckGroup)]
+        public DiagnosticMode PredictionCheck { get; set; }
 
         public override void SetDefaults()
         {
@@ -136,6 +144,8 @@ namespace SpatialDemand.Mod
             WageMaxPercent = 50;
             WageChecksPerDay = 1;
             StaffingInQuotes = CapabilityMode.Off;
+            LedgerQuotes = CapabilityMode.Off;
+            PredictionCheck = DiagnosticMode.Off;
         }
     }
 
@@ -164,6 +174,8 @@ namespace SpatialDemand.Mod
                 [s.GetOptionGroupLocaleID(Settings.WagesGroup)] = "Local wages",
                 [s.GetOptionGroupLocaleID(Settings.StaffingGroup)] = "Staffing in business quotes",
                 [s.GetOptionGroupLocaleID(Settings.SiteRecordsGroup)] = "Site records (diagnostic)",
+                [s.GetOptionGroupLocaleID(Settings.LedgerGroup)] = "Business quotes by the game's accounts",
+                [s.GetOptionGroupLocaleID(Settings.CheckGroup)] = "Predictions against results (diagnostic)",
 
                 [s.GetEnumValueLocaleID(CapabilityMode.Off)] = "Off (game decides)",
                 [s.GetEnumValueLocaleID(CapabilityMode.Observe)] = "Observe (log only)",
@@ -232,6 +244,9 @@ namespace SpatialDemand.Mod
                 [Label(nameof(Settings.StaffingInQuotes))] = "Projected staffing",
                 [Desc(nameof(Settings.StaffingInQuotes))] = "How a business type's quote at a site treats staff. Off: it assumes its kind's usual wage bill and income everywhere. Apply: it projects the jobs the building holds, who would fill them (residents out of work by education, how reachable workers are from the street, commuters for educated jobs) and the output and wages that follow. Observe logs the projection beside the usual figures and changes no quote. This setting changes nothing in the game by itself; it changes what the business capabilities decide.",
 
+                [Label(nameof(Settings.LedgerQuotes))] = "Quotes follow the game's accounts",
+                [Desc(nameof(Settings.LedgerQuotes))] = "How a business type's quote at a site counts money. Off: from the game's company statistics, with recorded transport as a cost. Apply: by the rules the game settles accounts with. A shop charges the retail price plus its stocking cost, times the game's busy-shop factor; inputs cost the producer price plus only what the seller adds; and the building's upkeep, the city's power, water and garbage fees and the product's tax are counted. Output follows the efficiency buildings get around the site. Observe changes no quote. This setting changes nothing in the game by itself; it changes what the business capabilities decide.",
+
                 [Label(nameof(Settings.NearbyRadiusMetres))] = "Nearby radius (metres)",
                 [Desc(nameof(Settings.NearbyRadiusMetres))] = "How far \"nearby\" reaches for sales, costs and households. Nearer sites count for more.",
                 [Label(nameof(Settings.SeekerWindowDays))] = "Home seeker window (game days)",
@@ -240,6 +255,8 @@ namespace SpatialDemand.Mod
                 [Desc(nameof(Settings.FloorLandValue))] = "A new building must fill at least at the rent it would charge on land of this value. Zero uses the game's baseline land value.",
 
                 [Label(nameof(Settings.SiteRecords))] = "Site records",
+                [Label(nameof(Settings.PredictionCheck))] = "Prediction check",
+                [Desc(nameof(Settings.PredictionCheck))] = "Observe measures each company's money in and out and, four times a game day, writes it to SpatialDemand.log beside what the quote's rules predict; follows companies the mod placed and buildings the construction gate judged; and compares the move-in projection with where households moved. It reads company money every simulation frame, which costs frame time, so it is for testing. It never changes the game.",
                 [Desc(nameof(Settings.SiteRecords))] = "Observe reads, about 16 times a game day, what stands on each street: space, tenants, space under construction and what the companies there earn and spend, and writes a summary to SpatialDemand.log. It never changes the game.",
             };
         }

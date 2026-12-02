@@ -28,6 +28,7 @@ namespace SpatialDemand.Mod
         private struct Pending { public Entity Site; public uint Frame; }
 
         private BusinessSiteMarket market = null!;
+        private PredictionCheckSystem check = null!;
         private PropertyProcessingSystem processing = null!;
         private SimulationSystem simulation = null!;
         private CommercialDemandSystem commercialDemand = null!;
@@ -48,6 +49,7 @@ namespace SpatialDemand.Mod
         {
             base.OnCreate();
             market = World.GetOrCreateSystemManaged<BusinessSiteMarket>();
+            check = World.GetOrCreateSystemManaged<PredictionCheckSystem>();
             processing = World.GetOrCreateSystemManaged<PropertyProcessingSystem>();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             commercialDemand = World.GetOrCreateSystemManaged<CommercialDemandSystem>();
@@ -134,7 +136,10 @@ namespace SpatialDemand.Mod
                 bool capped = recentEntries.Count >= perDay;
                 Mod.Log.Info($"company-entry site={GameReads.Id(site.Building)} calls for {(chosen.Commercial ? "shop" : "company")} {output} " +
                              $"(advantage {quote.Advantage:F0} over its kind's usual {quote.TypicalMargin:F0}; revenue {quote.Quote.Revenue:F0}, inputs {quote.Quote.InputCost:F0}, wages {quote.Quote.Wages:F0}, rent {quote.Quote.Rent:F0}" +
-                             (quote.Staff != null ? $"; projected staff {quote.Staff.Filled.Total:F1} of {quote.Staff.Jobs} jobs, {quote.Staff.Filled.CommuterTotal:F1} from outside" : "") + "); " +
+                             (quote.Staff != null ? $"; projected staff {quote.Staff.Filled.Total:F1} of {quote.Staff.Jobs} jobs, {quote.Staff.Filled.CommuterTotal:F1} from outside" : "") +
+                             (quote.Basis.HasValue ? $"; by the game's accounts: {quote.Basis.Value.Units:F0} units a day of {quote.Basis.Value.Capacity:F0} it could do" +
+                                 (quote.Basis.Value.Shop ? $" at price factor {quote.Basis.Value.PriceFactor:F2}" : "") +
+                                 $", seller add-on {quote.Basis.Value.InputAddOnPerUnit:F1} a unit, upkeep {quote.Quote.Upkeep:F0}, fees {quote.Quote.Fees:F0}, tax {quote.Quote.Tax:F0}" : "") + "); " +
                              $"citywide demand for {output}: {citywide}; {(apply ? (capped ? "daily cap reached, waiting" : "creating it") : "observe only")}");
                 if (!apply || capped) continue;
                 var archetype = em.GetComponentData<ArchetypeData>(chosen.Prefab).m_Archetype;
@@ -148,6 +153,7 @@ namespace SpatialDemand.Mod
                 pending[company] = new Pending { Site = site.Building, Frame = frame };
                 recentEntries.Enqueue(frame);
                 created++;
+                check.NotePlacement(company, site.Building, quote, output, chosen.Commercial, "company-entry");
             }
             if (unchecked(frame - lastSummary) >= 16384)
             {

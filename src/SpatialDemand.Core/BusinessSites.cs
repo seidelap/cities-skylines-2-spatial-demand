@@ -4,13 +4,15 @@ using System.Collections.Generic;
 namespace SpatialDemand.Core
 {
     // What one business type would earn and spend at one site, per game day, in the
-    // game's own money units. Rent is the site's asking rent.
+    // game's own money units. Rent is the site's asking rent. Upkeep, fees and tax are
+    // zero unless the quote follows the game's accounts.
     public struct SiteQuote
     {
         public double Revenue, InputCost, Wages, Rent;
+        public double Upkeep, Fees, Tax;
 
         // Everything but rent: what the business could pay for the site and break even.
-        public double Gross => Revenue - InputCost - Wages;
+        public double Gross => Revenue - InputCost - Wages - Upkeep - Fees - Tax;
         public double Margin => Gross - Rent;
     }
 

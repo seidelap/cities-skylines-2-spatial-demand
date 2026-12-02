@@ -117,11 +117,11 @@ namespace SpatialDemand.Mod
                         Commercial = em.HasComponent<CommercialCompanyData>(template),
                     };
                     if (!BusinessSiteMarket.Allows(site.Property, seeker)) continue;
-                    if (!market.TryQuote(view, seeker, site.Place, out var a, staffing: false)) continue;
+                    if (!market.TryQuote(view, seeker, site.Place, out var a, staffing: false, ledger: false)) continue;
                     if (a.ProfileSource != "same type" && a.ProfileSource != "same product") continue;
                     compatible++;
                     if (a.Advantage > bestUsual) { bestUsual = a.Advantage; usual = a; usualType = seeker.Process.m_Output.m_Resource; }
-                    if (market.TryQuote(view, seeker, site.Place, out var b, staffing: true) && b.Staff != null && b.Advantage > bestProjected)
+                    if (market.TryQuote(view, seeker, site.Place, out var b, staffing: true, ledger: false) && b.Staff != null && b.Advantage > bestProjected)
                     {
                         bestProjected = b.Advantage; projected = b; projectedType = seeker.Process.m_Output.m_Resource;
                     }

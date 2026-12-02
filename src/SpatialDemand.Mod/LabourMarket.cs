@@ -31,7 +31,8 @@ namespace SpatialDemand.Mod
             public int Level, FittingWorkers, Jobs, Workers, ProductionPerDay;
             public int[] JobsByLevel = new int[Staffing.Levels];
             public StaffingResult Filled = new StaffingResult();
-            public double WageBill;
+            // Wages by job level, and as paid with commuters at their own rate.
+            public double WageBill, WageBillPaid;
             public double ReachLow = 1, ReachHigh = 1;
         }
 
@@ -217,6 +218,7 @@ namespace SpatialDemand.Mod
                 var wages = new int[Staffing.Levels];
                 for (int i = 0; i < Staffing.Levels; i++) wages[i] = economy.GetWage(i);
                 p.WageBill = Staffing.WageBill(p.Filled, wages);
+                p.WageBillPaid = Staffing.WageBill(p.Filled, wages, economy.m_CommuterWageMultiplier);
                 result = p;
             }
             cache[key] = result;

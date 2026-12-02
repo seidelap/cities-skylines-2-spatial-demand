@@ -24,6 +24,8 @@ namespace SpatialDemand.Mod
             public readonly List<SeekerRecorder.Seeker> Households = new List<SeekerRecorder.Seeker>();
             public readonly List<HomeSeeker> Seekers = new List<HomeSeeker>();
             public readonly List<HomeOption> Options = new List<HomeOption>();
+            // The building each option is in, in the same order.
+            public readonly List<Entity> Buildings = new List<Entity>();
             public readonly List<HomeScoreAdapter.OptionQuality> Qualities = new List<HomeScoreAdapter.OptionQuality>();
             public int FreeNow, UnderConstruction;
             public double MaxRent;
@@ -129,6 +131,7 @@ namespace SpatialDemand.Mod
                 }
                 if (free <= 0) continue;
                 view.Options.Add(new HomeOption { Units = free, Rent = rent });
+                view.Buildings.Add(building);
                 view.Qualities.Add(adapter.Quality(building, prefab, data));
                 if (building_) view.UnderConstruction += free; else view.FreeNow += free;
             }

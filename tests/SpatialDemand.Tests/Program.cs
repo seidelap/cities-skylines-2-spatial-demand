@@ -14,6 +14,7 @@ internal static class Program
         ModelTests.Run(Test);
         FollowUpTests.Run(Test);
         StaffingTests.Run(Test);
+        LedgerTests.Run(Test);
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }

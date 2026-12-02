@@ -42,7 +42,8 @@ namespace SpatialDemand.Mod
         private static bool Wanted => Mod.Settings != null &&
             (Mod.Settings.MarketLandValue != SpatialDemand.Core.CapabilityMode.Off ||
              Mod.Settings.Construction != SpatialDemand.Core.CapabilityMode.Off ||
-             Mod.Settings.DemandDisplay == DisplayMode.On);
+             Mod.Settings.DemandDisplay == DisplayMode.On ||
+             Mod.Settings.PredictionCheck == DiagnosticMode.Observe);
         public int Count => recent.Count;
 
         public override int GetUpdateInterval(SystemUpdatePhase phase) => 16;

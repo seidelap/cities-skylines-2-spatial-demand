@@ -25,6 +25,7 @@ namespace SpatialDemand.Mod
         private struct Pending { public Entity Site; public uint Frame; public bool Applied; public double Margin; }
 
         private BusinessSiteMarket market = null!;
+        private PredictionCheckSystem check = null!;
         private PropertyProcessingSystem processing = null!;
         private SimulationSystem simulation = null!;
         private readonly Dictionary<Entity, Pending> pending = new Dictionary<Entity, Pending>();
@@ -40,6 +41,7 @@ namespace SpatialDemand.Mod
         {
             base.OnCreate();
             market = World.GetOrCreateSystemManaged<BusinessSiteMarket>();
+            check = World.GetOrCreateSystemManaged<PredictionCheckSystem>();
             processing = World.GetOrCreateSystemManaged<PropertyProcessingSystem>();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()));
@@ -137,7 +139,10 @@ namespace SpatialDemand.Mod
                              $"advantage={q.Advantage:F0} over its kind's usual margin {q.TypicalMargin:F0} (here: revenue {q.Quote.Revenue:F0}" +
                              (double.IsNaN(q.ExpectedCustomers) ? "" : $" from {q.ExpectedCustomers:F1} expected customers") +
                              $", inputs {q.Quote.InputCost:F0}, wages {q.Quote.Wages:F0}, rent {q.Quote.Rent:F0}; profile {q.ProfileSource}" +
-                             (q.Staff != null ? $"; projected staff {q.Staff.Filled.Total:F1} of {q.Staff.Jobs} jobs, {q.Staff.Filled.CommuterTotal:F1} from outside" : "") + ")");
+                             (q.Staff != null ? $"; projected staff {q.Staff.Filled.Total:F1} of {q.Staff.Jobs} jobs, {q.Staff.Filled.CommuterTotal:F1} from outside" : "") +
+                             (q.Basis.HasValue ? $"; by the game's accounts: {q.Basis.Value.Units:F0} units a day of {q.Basis.Value.Capacity:F0} it could do" +
+                                 (q.Basis.Value.Shop ? $" at price factor {q.Basis.Value.PriceFactor:F2}" : "") +
+                                 $", seller add-on {q.Basis.Value.InputAddOnPerUnit:F1} a unit, upkeep {q.Quote.Upkeep:F0}, fees {q.Quote.Fees:F0}, tax {q.Quote.Tax:F0}" : "") + ")");
                 if (apply)
                 {
                     var queue = processing.GetRentActionQueue(out var deps);
@@ -145,6 +150,7 @@ namespace SpatialDemand.Mod
                     queue.Enqueue(new RentAction { m_Property = site.Building, m_Renter = seeker.Company });
                     em.SetComponentEnabled<PropertySeeker>(seeker.Company, false);
                     submitted++;
+                    check.NotePlacement(seeker.Company, site.Building, q, seeker.Process.m_Output.m_Resource, commercial, "business-sites");
                 }
                 pending[seeker.Company] = new Pending { Site = site.Building, Frame = frame, Applied = apply, Margin = p.Margin };
             }

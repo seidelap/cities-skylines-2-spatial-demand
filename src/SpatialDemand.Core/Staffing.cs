@@ -98,5 +98,14 @@ namespace SpatialDemand.Core
             for (int i = 0; i < Levels && i < wageByLevel.Length; i++) total += staffing.At(i) * wageByLevel[i];
             return total;
         }
+
+        // The same with commuters paid at their own rate, as the game pays them.
+        public static double WageBill(StaffingResult staffing, int[] wageByLevel, double commuterWageMultiplier)
+        {
+            double total = 0;
+            for (int i = 0; i < Levels && i < wageByLevel.Length; i++)
+                total += (staffing.Residents[i] + staffing.Commuters[i] * commuterWageMultiplier) * wageByLevel[i];
+            return total;
+        }
     }
 }
