@@ -204,6 +204,61 @@ Not checked: a second load in one session on 1.7.0f1 (checked on 1.6.4f1 only),
 extractor companies (the test city has none), and speed in a large city. The 0.7.0
 and 0.8.0 results above were not repeated on 1.7.0f1 beyond what is listed here.
 
+## Version 0.9.0 — staffing in business quotes, and a map view
+
+What exists: the staffing projection for business quotes (Off / Observe / Apply) with
+its self-check, a "Local demand" info view with three layers (Off / On), and entrants
+counted in the fill price of proposed premises while company entry is applied.
+
+Results, 2 December 2026, game 1.7.0f1, on the Pittston city (now with water and
+power), everything else on Apply. The formulas were first read in the game's own
+1.7.0f1 code and matched the older snapshot.
+
+- **Build:** 0 warnings and 0 errors after one missing import; 82 of 82 core tests
+  passed.
+- **Self-check of the formulas (Observe)** on 18 companies:
+  - Wages: 299,300 recorded by the game, 287,600 by the staffing formula.
+  - Income: 1,006,355 recorded, 1,194,870 by the output formula at full building
+    efficiency. The recorded figure includes each building's actual efficiency.
+  - Jobs: 238 actual; the buildings fit 346; new companies would start with 229.
+  - One company in full: a Petrochemicals shop with 2 staff of 2 jobs (building fits
+    3, a new one would start with 2), wages 2,700 recorded and by formula, income
+    4,550 recorded against 4,935 at full efficiency.
+- **Labour market it read:** residents out of work by education 0/0/19/1/0, free jobs
+  by level 31/22/1/5/0, room for 9 more commuters.
+- **Apply:** business sites placed a Petrochemicals company with "projected staff 6.0
+  of 6 jobs, 3.6 from outside": revenue 39,740, inputs 2,484, wages 14,500, rent
+  3,026, an advantage of 1,315 over its kind's 18,415. The rent request settled.
+- **Entrants in the fill price of premises:**
+  - Before: with no company seeking, every proposal on a newly zoned commercial block
+    was rejected as "fill price none (0 seeking companies)".
+  - After: "fill price 639 vs floor rent 300 (4 companies seeking or types that could
+    enter)", and the building was built.
+- **Map view:**
+  - It appears in the game's info view menu beside Land value, with its own panel,
+    legend and labels. Only one layer shows at a time.
+  - Vacancy coloured 25 streets, green where full and yellow-green where units were
+    empty ([picture](images/local-demand-view-vacancy.jpg)).
+  - Rent pressure showed nothing until the first land value check, then red on the
+    streets that had stepped up ([picture](images/local-demand-view-rent-pressure.jpg)).
+  - Local wage premium coloured the streets with workplaces
+    ([picture](images/local-demand-view-wage-premium.jpg)).
+  - A save made with the view on loaded with the view off, with nothing about missing
+    prefabs in the game's logs.
+- **The game's own views,** as the mod listed them: 36, including Land value,
+  Profitability, Wealth, Population, Workplaces, Level, Happiness, and one per zone
+  type showing vacant against occupied buildings and suitability.
+- **Exit:** every capability released; no errors from the mod.
+
+Not checked: the diagnostic's comparison of the best type at a free premise with and
+without the projection (no premise was free when it ran); company entry using the
+projection (only business sites did); how well projected staff matches the staff a
+placed company ends up with; speed and behaviour in a large city; any effect on
+outcomes over time.
+
+Seen and not fixed: under construction past the bars, a lot the game keeps proposing
+with different building types logs a rejection line for each type, several a second.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
