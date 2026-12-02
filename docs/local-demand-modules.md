@@ -157,8 +157,9 @@ This is the widest-reaching write.
 - **High-rent warning icons** appear from the same rent figures.
 - **Listing a property** uses land value for the first asking rent.
 - **Lot ranking for new buildings** and **company site scoring** both read it.
-- **Road editing** copies land value to replaced or split segments. The mod's saved
-  value must follow the same way or it is lost.
+- **Road editing** replaces a split segment with new ones whose land value starts at
+  0 (seen in 1.7.0f1), and a new road starts at 0 too. The mod gives the pieces of a
+  split street the value that street had, and a new street its neighbours' average.
 - **The land value map** behind the overlay and tooltip is rebuilt from segment
   values, and the info panel averages them.
 

@@ -155,7 +155,8 @@ What changed: fixes from a read of the whole mod against the game's source.
   new and give it its neighbours' average.
 - Market land value runs on the same frames as the game's land value update, just
   before it, so its segments are taken back before the game's first update after a load.
-- The new piece of a split street keeps that street's value.
+- The pieces of a split street keep that street's value. The game splits a street by
+  deleting its segment and making new ones whose land value starts at 0.
 - Business sites leave extractor companies and extractor premises to the game.
 - Local wages count nearby adults out of work through a grid, and business quotes
   reuse per-place figures within a refresh.
@@ -174,17 +175,34 @@ Results, 2 December 2026, game 1.6.4f1, everything on Apply.
   No errors.
 - **Construction with few seekers:** just after that load 25 proposed homes were let
   through as "too-few-seekers-recorded", none rejected.
-- **Road split:** a road built across an existing street added 4 segments and removed
-  none: the game keeps the old segment for one piece and makes a new one for the
-  other. The first build looked only for segments that had gone, so all 4 started at
-  their neighbours' average. The second build matches new segments against where
-  streets lay at the last pass. **That second build is not checked in the game.**
+- **Road split:** see the 1.7.0f1 results below. On 1.6.4f1 one road was built across
+  an existing street; it added 4 segments and changed no existing one, so nothing was
+  split and the first build's matching was never exercised.
 
-Not checked: the corrected road-split recognition, extractor companies (the test city
-has none), and speed in a large city. The game could not be started again after the
-second build: Steam required that day's game update before launching, and the update
-needs 50.41 GB free on a disk with 41.3 GB free. The mod has not been built or run
-against the updated game.
+Results on game 1.7.0f1 (the update released that day, which Steam required before it
+would start the game again), everything on Apply, final build.
+
+- **Build:** 0 warnings and 0 errors against the updated game, with no source changes
+  needed; 72 of 72 core tests passed.
+- **Running:** every capability started and ran as before. The private fields the mod
+  reaches by reflection (the land value segment list, the trade balances, the demand
+  bars) are still there. Company entry again created a Petrochemicals shop and it
+  moved in; local wages paid 989 over three checks. No errors.
+- **Road split:** a road built across the middle of an 84 m segment. The game deleted
+  that segment and made two new ones, 44 m and 40 m, both with land value 0. The mod
+  logged "2 new segments kept the value of the street they were part of" and gave
+  both the old street's 14.1. The new road's own pieces started at their neighbours'
+  average (14.5 for the one logged in full).
+- **Crossings that split nothing:** two earlier crossings added only the new road's
+  own pieces (game value 0, started at their neighbours' average) and changed no
+  existing segment, so the road tool had evidently joined them at points where the
+  crossed street already had a junction point.
+- **Exit:** every capability released; trade prices restored 32 prices and market
+  land value handed its segments and weights back.
+
+Not checked: a second load in one session on 1.7.0f1 (checked on 1.6.4f1 only),
+extractor companies (the test city has none), and speed in a large city. The 0.7.0
+and 0.8.0 results above were not repeated on 1.7.0f1 beyond what is listed here.
 
 ## For every capability that is added
 
