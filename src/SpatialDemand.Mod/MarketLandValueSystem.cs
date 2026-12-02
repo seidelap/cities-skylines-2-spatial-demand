@@ -263,6 +263,16 @@ namespace SpatialDemand.Mod
             }
         }
 
+        // What stands on one street: units and tenants for homes, shops, industry and
+        // offices in that order, a building to stand for each, and units being built.
+        private sealed class OnStreet
+        {
+            public readonly int[] Units = new int[4], Occupied = new int[4];
+            public readonly Entity[] Like = new Entity[4];
+            public int Building;
+            public int Total => Units[0] + Units[1] + Units[2] + Units[3];
+        }
+
         private void Daily(bool apply, uint frame)
         {
             var em = EntityManager;
@@ -274,8 +284,8 @@ namespace SpatialDemand.Mod
                 Max = Mod.Settings?.LandValueMax ?? 300,
                 EmptyDaysBeforeStepDown = 2,
             };
-            // What stands on each street, and one building to stand for it.
-            var units = new Dictionary<Entity, (int units, int occupied, int building, Entity home, Entity premise)>();
+            // What stands on each street, by use, and one building to stand for each use.
+            var units = new Dictionary<Entity, OnStreet>();
             using (var list = buildings.ToEntityArray(Allocator.Temp))
                 foreach (var b in list)
                 {
@@ -287,63 +297,67 @@ namespace SpatialDemand.Mod
                     if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
                     int n = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties();
                     int taken = uc ? 0 : em.GetBuffer<Renter>(b, true).Length;
-                    units.TryGetValue(edge, out var u);
-                    if (uc) u.building += n;
-                    else
-                    {
-                        u.units += n; u.occupied += Math.Min(n, taken);
-                        // One building of each use stands for that use on the street.
-                        if (em.HasComponent<ResidentialProperty>(b)) { if (u.home == Entity.Null) u.home = b; }
-                        else if (u.premise == Entity.Null) u.premise = b;
-                    }
-                    units[edge] = u;
+                    if (!units.TryGetValue(edge, out var u)) units[edge] = u = new OnStreet();
+                    if (uc) { u.Building += n; continue; }
+                    // A building with homes counts as homes, whatever else is in it.
+                    int use = em.HasComponent<ResidentialProperty>(b) ? 0 : em.HasComponent<CommercialProperty>(b) ? 1 : em.HasComponent<OfficeProperty>(b) ? 3 : 2;
+                    u.Units[use] += n; u.Occupied[use] += Math.Min(n, taken);
+                    if (u.Like[use] == Entity.Null) u.Like[use] = b;
                 }
             HousingProjection.View? homes = null;
             BusinessSiteMarket.View? premises = null;
-            int up = 0, down = 0, held = 0, priced = 0;
+            int up = 0, down = 0, held = 0, priced = 0, pricedOut = 0;
             var reasons = new Dictionary<string, int>();
+            var uses = new List<UseOnStreet>(4);
             foreach (var entry in streets)
             {
                 var street = entry.Value;
                 units.TryGetValue(entry.Key, out var u);
-                street.EmptyDays = u.occupied < u.units ? street.EmptyDays + 1 : 0;
-                var state = new StreetState { Units = u.units, Occupied = u.occupied, UnderConstruction = u.building, EmptyDays = street.EmptyDays };
-                if (u.units > 0 && u.occupied >= u.units && u.building == 0 && (u.home != Entity.Null || u.premise != Entity.Null))
-                {
-                    // A street has one land value, and every rent on it follows. Homes
-                    // and premises on it are bid for by different takers, so each use
-                    // is priced and the street only rises when all of them would pay
-                    // more: the use with the least room above its rent decides.
-                    double room = double.PositiveInfinity;
-                    void Weigh(Entity like, double? fill)
+                uses.Clear();
+                bool pricing = false, someEmpty = false;
+                if (u != null)
+                    for (int use = 0; use < 4; use++)
                     {
-                        double rent = GameReads.RentPerUnit(em, em.GetComponentData<PrefabRef>(like).m_Prefab, (float)street.Value, economy);
-                        double left = fill.HasValue ? fill.Value - rent : double.NegativeInfinity;
-                        if (left < room) { room = left; state.RentPerUnit = rent; state.FillPriceForOneMore = fill; }
+                        if (u.Units[use] <= 0) continue;
+                        var one = new UseOnStreet { Units = u.Units[use], Occupied = u.Occupied[use] };
+                        if (!one.Full) someEmpty = true;
+                        // What one more unit would fetch matters only for a use that fills
+                        // the street, and only while nothing more is being built on it.
+                        if (one.Full && u.Building == 0)
+                        {
+                            var like = u.Like[use];
+                            var likePrefab = em.GetComponentData<PrefabRef>(like).m_Prefab;
+                            one.RentPerUnit = GameReads.RentPerUnit(em, likePrefab, (float)street.Value, economy);
+                            if (use == 0)
+                            {
+                                homes ??= housing.Build(economy);
+                                if (homes != null) one.FillPriceForOneMore = housing.OneMoreFillPrice(homes, like);
+                            }
+                            else
+                            {
+                                premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+                                var pos = em.GetComponentData<Game.Objects.Transform>(like).m_Position;
+                                one.FillPriceForOneMore = business.FillPrice(premises,
+                                    new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(like).m_CurvePosition },
+                                    em.GetComponentData<BuildingPropertyData>(likePrefab), Entity.Null, out _);
+                            }
+                            pricing = true;
+                        }
+                        uses.Add(one);
                     }
-                    if (u.home != Entity.Null)
-                    {
-                        homes ??= housing.Build(economy);
-                        Weigh(u.home, homes != null ? housing.OneMoreFillPrice(homes, u.home) : null);
-                    }
-                    if (u.premise != Entity.Null)
-                    {
-                        var likePrefab = em.GetComponentData<PrefabRef>(u.premise).m_Prefab;
-                        premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
-                        var pos = em.GetComponentData<Game.Objects.Transform>(u.premise).m_Position;
-                        Weigh(u.premise, business.FillPrice(premises,
-                            new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(u.premise).m_CurvePosition },
-                            em.GetComponentData<BuildingPropertyData>(likePrefab), Entity.Null, out _));
-                    }
-                    priced++;
-                }
+                if (pricing) priced++;
+                // The strongest use sets the street's value; see MarketLandValue.Strongest.
+                bool holds = MarketLandValue.Held(uses);
+                if (holds && someEmpty) pricedOut++;
+                street.EmptyDays = !holds && someEmpty ? street.EmptyDays + 1 : 0;
+                var state = MarketLandValue.Strongest(uses, u?.Building ?? 0, street.EmptyDays);
                 var (value, step, reason) = MarketLandValue.Step(street.Value, state, rules);
                 reasons.TryGetValue(reason, out int count); reasons[reason] = count + 1;
                 if (step == LandValueStep.Up) up++; else if (step == LandValueStep.Down) down++; else held++;
                 street.Value = value;
                 street.LastStep = frame;
                 street.Last = step;
-                street.HasUnits = u.units > 0;
+                street.HasUnits = u != null && u.Total > 0;
             }
             // Beside the game's own value, for the log.
             double gameSum = 0, marketSum = 0; int n2 = 0;
@@ -353,13 +367,13 @@ namespace SpatialDemand.Mod
                 gameSum += GameReads.LandValueOf(em, s.Key); marketSum += s.Value.Value; n2++;
             }
             Mod.Log.Info($"market-land-value check {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
-                         $"one-more-unit priced on {priced} full streets; seekers {recorder.Count}; " +
+                         $"one-more-unit priced on {priced} streets a use fills; on {pricedOut} of them another use stands partly empty; seekers {recorder.Count}; " +
                          $"average on built streets: market {(n2 > 0 ? marketSum / n2 : 0):F1}, game {(n2 > 0 ? gameSum / n2 : 0):F1}; " +
                          $"reasons {string.Join(", ", reasons.Select(r => r.Key + "=" + r.Value))}; {timer.Elapsed.TotalMilliseconds:F0} ms");
-            foreach (var s in streets.Where(s => units.ContainsKey(s.Key)).OrderByDescending(s => units[s.Key].units).Take(3))
+            foreach (var s in streets.Where(s => units.ContainsKey(s.Key)).OrderByDescending(s => units[s.Key].Total).Take(3))
             {
                 var u = units[s.Key];
-                Mod.Log.Info($"  segment {s.Key.Index}: units {u.units}, occupied {u.occupied}, building {u.building}, empty days {s.Value.EmptyDays}; market {s.Value.Value:F1}, game {GameReads.LandValueOf(em, s.Key):F1}");
+                Mod.Log.Info($"  segment {s.Key.Index}: homes {u.Occupied[0]}/{u.Units[0]}, shops {u.Occupied[1]}/{u.Units[1]}, industry {u.Occupied[2]}/{u.Units[2]}, offices {u.Occupied[3]}/{u.Units[3]} taken, building {u.Building}, empty days {s.Value.EmptyDays}; market {s.Value.Value:F1}, game {GameReads.LandValueOf(em, s.Key):F1}");
             }
         }
     }

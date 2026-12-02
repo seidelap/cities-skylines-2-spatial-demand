@@ -29,6 +29,10 @@ namespace SpatialDemand.Mod
             public int Units, Bidders;
             public double? FillPrice;
             public double FloorRent, Margin;
+            // The rent the building has to fill at: the floor rent, or the street's rent
+            // as it stands where another use fills the street and holds its value.
+            public double RentToCover;
+            public bool HeldByOtherUse;
             public bool Build, Repeat;
             public string Reason = "";
         }
@@ -37,6 +41,8 @@ namespace SpatialDemand.Mod
         private SimulationSystem simulation = null!;
         private HousingProjection housing = null!;
         private BusinessSiteMarket business = null!;
+        private SiteRecordsSystem siteRecords = null!;
+        private uint sitesFrame = uint.MaxValue;
         private const int MinimumSeekers = 20;
         private const uint RememberFrames = 2048;
         private readonly Dictionary<Entity, Judgement> cache = new Dictionary<Entity, Judgement>();
@@ -52,6 +58,7 @@ namespace SpatialDemand.Mod
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             housing = World.GetOrCreateSystemManaged<HousingProjection>();
             business = World.GetOrCreateSystemManaged<BusinessSiteMarket>();
+            siteRecords = World.GetOrCreateSystemManaged<SiteRecordsSystem>();
             // The game's spawn definitions carry Deleted as a clean-up marker, so it is
             // required here rather than excluded.
             definitions = GetEntityQuery(ComponentType.ReadOnly<CreationDefinition>(), ComponentType.ReadOnly<ObjectDefinition>(),
@@ -70,7 +77,29 @@ namespace SpatialDemand.Mod
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
-            cache.Clear(); recent.Clear(); cacheFrame = uint.MaxValue;
+            cache.Clear(); recent.Clear(); cacheFrame = uint.MaxValue; sitesFrame = uint.MaxValue;
+        }
+
+        private static SiteUse UseOf(string kind) =>
+            kind.StartsWith("residential") ? SiteUse.Residential : kind == "commercial" ? SiteUse.Commercial : kind == "office" ? SiteUse.Office : SiteUse.Industrial;
+
+        private static readonly SiteUse[] Uses = { SiteUse.Residential, SiteUse.Commercial, SiteUse.Industrial, SiteUse.Office };
+
+        // While market land value is applied the strongest use sets a street's value,
+        // and a use that cannot pay it stands empty there. So a building of one use on
+        // a street that another use fills has to cover the street's rent as it stands.
+        private void RentToCover(Judgement j, EconomyParameterData economy, uint frame)
+        {
+            j.RentToCover = j.FloorRent;
+            if ((Mod.Settings?.MarketLandValue ?? CapabilityMode.Off) != CapabilityMode.Apply || j.Edge == Entity.Null) return;
+            if (sitesFrame == uint.MaxValue || unchecked(frame - sitesFrame) >= 256) { siteRecords.Refresh(); sitesFrame = frame; }
+            var own = UseOf(j.Kind);
+            foreach (var use in Uses)
+                if (use != own && siteRecords.Records.TryGetValue((j.Edge, use), out var there) && there.Units > 0 && there.Occupied >= there.Units)
+                    j.HeldByOtherUse = true;
+            if (j.HeldByOtherUse)
+                j.RentToCover = ConstructionGate.RentToCover(j.FloorRent,
+                    GameReads.RentPerUnit(EntityManager, j.Prefab, GameReads.LandValueOf(EntityManager, j.Edge), economy), true);
         }
 
         public bool AnyDefinitions => !definitions.IsEmptyIgnoreFilter;
@@ -150,6 +179,7 @@ namespace SpatialDemand.Mod
                     {
                         Definition = root, Prefab = prefab, Edge = seen.j.Edge, Position = position, Kind = seen.j.Kind, Units = seen.j.Units,
                         Bidders = seen.j.Bidders, FillPrice = seen.j.FillPrice, FloorRent = seen.j.FloorRent, Margin = seen.j.Margin,
+                        RentToCover = seen.j.RentToCover, HeldByOtherUse = seen.j.HeldByOtherUse,
                         Build = seen.j.Build, Reason = seen.j.Reason, Repeat = true,
                     };
                     Reused++;
@@ -164,6 +194,7 @@ namespace SpatialDemand.Mod
                     Definition = root, Prefab = prefab, Edge = edge, Position = position, Kind = KindOf(em, prefab),
                     FloorRent = GameReads.RentPerUnit(em, prefab, (float)floor, economy),
                 };
+                RentToCover(j, economy, frame);
                 int homesHere = property.CountProperties(Game.Zones.AreaType.Residential);
                 if (homesHere > 0)
                 {
@@ -192,7 +223,8 @@ namespace SpatialDemand.Mod
                 }
                 if (j.Reason.Length == 0)
                 {
-                    var (build, margin, reason) = ConstructionGate.Decide(j.FillPrice, j.FloorRent);
+                    var (build, margin, reason) = ConstructionGate.Decide(j.FillPrice, j.RentToCover);
+                    if (j.HeldByOtherUse && reason == "fills-below-floor") reason = "fills-below-the-street's-rent";
                     j.Build = build; j.Margin = margin; j.Reason = reason;
                 }
                 cache[root] = j;
@@ -204,7 +236,8 @@ namespace SpatialDemand.Mod
 
         public static string Describe(Judgement j) =>
             $"{j.Kind} prefab={GameReads.Id(j.Prefab)} units={j.Units} at ({j.Position.x:F0}, {j.Position.z:F0}) segment={j.Edge.Index}: " +
-            $"fill price {(j.FillPrice.HasValue ? j.FillPrice.Value.ToString("F0") : "none")} vs floor rent {j.FloorRent:F0} " +
+            $"fill price {(j.FillPrice.HasValue ? j.FillPrice.Value.ToString("F0") : "none")} vs " +
+            (j.HeldByOtherUse ? $"rent {j.RentToCover:F0} on a street another use fills (floor rent {j.FloorRent:F0}) " : $"floor rent {j.FloorRent:F0} ") +
             $"({j.Bidders} {(j.Kind.StartsWith("residential") ? "recent home seekers" : "companies seeking or types that could enter")}) -> {j.Reason}";
     }
 }

@@ -13,6 +13,40 @@ internal static class ModelTests
 
     public static void Run(Action<string, Action> test)
     {
+        test("the strongest use that fills a street sets its value", () =>
+        {
+            var homes = new UseOnStreet { Units = 10, Occupied = 10, RentPerUnit = 100, FillPriceForOneMore = 400 };
+            var industry = new UseOnStreet { Units = 2, Occupied = 2, RentPerUnit = 3000, FillPriceForOneMore = 2500 };
+            var s = MarketLandValue.Strongest(new[] { homes, industry }, 0, 3);
+            Assert.Equal(100.0, s.RentPerUnit);
+            Assert.Equal(0, s.EmptyDays);
+            Assert.Equal(LandValueStep.Up, MarketLandValue.Step(50, s, new LandValueRules()).step);
+            // Industry priced out and empty beside full homes: the street holds or rises, it does not fall.
+            industry.Occupied = 0;
+            var t = MarketLandValue.Strongest(new[] { homes, industry }, 0, 9);
+            Assert.Equal(LandValueStep.Up, MarketLandValue.Step(50, t, new LandValueRules()).step);
+            homes.FillPriceForOneMore = 80;
+            Assert.Equal(LandValueStep.Hold, MarketLandValue.Step(50, MarketLandValue.Strongest(new[] { homes, industry }, 0, 9), new LandValueRules()).step);
+            Assert.True(MarketLandValue.Held(new[] { homes, industry }));
+        });
+
+        test("a street no use fills steps down", () =>
+        {
+            var homes = new UseOnStreet { Units = 10, Occupied = 7, RentPerUnit = 100 };
+            var industry = new UseOnStreet { Units = 2, Occupied = 1, RentPerUnit = 3000 };
+            var s = MarketLandValue.Strongest(new[] { homes, industry }, 0, 2);
+            Assert.Equal(12, s.Units); Assert.Equal(8, s.Occupied);
+            Assert.Equal(LandValueStep.Down, MarketLandValue.Step(50, s, new LandValueRules()).step);
+            Assert.True(!MarketLandValue.Held(new[] { homes, industry }));
+        });
+
+        test("a building on a street another use holds must cover the street's rent", () =>
+        {
+            Assert.Equal(300.0, ConstructionGate.RentToCover(300, 2000, false));
+            Assert.Equal(2000.0, ConstructionGate.RentToCover(300, 2000, true));
+            Assert.Equal(300.0, ConstructionGate.RentToCover(300, 100, true));
+        });
+
         test("a household's bid leaves room for its shopping, and a supported one does not bid", () =>
         {
             Assert.Equal(700.0, new HomeSeeker { Income = 1000, Spending = 300 }.Bid);

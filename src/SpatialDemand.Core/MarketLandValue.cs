@@ -15,6 +15,15 @@ namespace SpatialDemand.Core
         public double? FillPriceForOneMore;
     }
 
+    // One use on a street at its check: homes, shops, industry or offices.
+    public struct UseOnStreet
+    {
+        public int Units, Occupied;
+        public double RentPerUnit;
+        public double? FillPriceForOneMore;
+        public bool Full => Units > 0 && Occupied >= Units;
+    }
+
     public sealed class LandValueRules
     {
         public double StepFraction = 0.05;
@@ -46,6 +55,40 @@ namespace SpatialDemand.Core
             return (up, up > clamped ? LandValueStep.Up : LandValueStep.Hold, "full-higher-bid");
         }
 
+        // A street has one land value and every rent on it follows, so where several
+        // uses share a street the strongest sets it. The street rises while any use
+        // that fills it would pay more, and it falls only when no use fills it. A use
+        // that cannot pay what another does stands empty there: the street has become
+        // unsuitable for it, and its empty units do not pull the value down.
+        public static StreetState Strongest(IReadOnlyList<UseOnStreet> uses, int underConstruction, int emptyDays)
+        {
+            int units = 0, occupied = 0, best = -1;
+            double room = double.NegativeInfinity;
+            for (int i = 0; i < uses.Count; i++)
+            {
+                var u = uses[i];
+                units += u.Units; occupied += Math.Min(u.Units, u.Occupied);
+                if (!u.Full) continue;
+                double left = u.FillPriceForOneMore.HasValue ? u.FillPriceForOneMore.Value - u.RentPerUnit : double.NegativeInfinity;
+                if (best < 0 || left > room) { best = i; room = left; }
+            }
+            if (best < 0)
+                return new StreetState { Units = units, Occupied = occupied, UnderConstruction = underConstruction, EmptyDays = emptyDays };
+            var holder = uses[best];
+            return new StreetState
+            {
+                Units = holder.Units, Occupied = holder.Units, UnderConstruction = underConstruction, EmptyDays = 0,
+                RentPerUnit = holder.RentPerUnit, FillPriceForOneMore = holder.FillPriceForOneMore,
+            };
+        }
+
+        // Whether some use fills the street, which holds its value where it is.
+        public static bool Held(IReadOnlyList<UseOnStreet> uses)
+        {
+            for (int i = 0; i < uses.Count; i++) if (uses[i].Full) return true;
+            return false;
+        }
+
         // Where a segment's value starts. When a city is first seen, every street keeps
         // the value it has. Later, a piece of a street that was split or replaced keeps
         // that street's value, and any other new street starts at its neighbours' average.
@@ -69,6 +112,13 @@ namespace SpatialDemand.Core
     {
         // Build if a fill price exists and covers the rent the building would charge on
         // floor-value land. The margin above that floor ranks proposals.
+        // The rent a proposed building has to fill at. A street's land value falls to
+        // meet a building that stands empty, so the test is the rent on floor-value
+        // land; but not where another use fills the street and holds its value, since
+        // there the building would be charged the street's rent as it is.
+        public static double RentToCover(double floorRent, double rentOnTheStreetNow, bool heldByAnotherUse) =>
+            heldByAnotherUse ? Math.Max(floorRent, rentOnTheStreetNow) : floorRent;
+
         public static (bool build, double margin, string reason) Decide(double? fillPrice, double floorRent)
         {
             if (fillPrice == null) return (false, double.NegativeInfinity, "would-not-fill");

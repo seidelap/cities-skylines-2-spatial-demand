@@ -220,10 +220,15 @@ game's accounts, and how market land value and the staffing projection work.
   three settings leaves Apply, waiting companies go back to the game's search.
 - **Rent bids.** A business's bid for premises is what it would have left before rent,
   less what it could keep at its best other site.
-- **One street, several uses.** A street has one land value and every rent on it
-  follows. Homes and business premises on the same street are now each priced, and the
-  street steps up only when every use on it would pay more. It still steps down when
-  any unit on it stays empty.
+- **One street, several uses (0.11.1).** A street has one land value and every rent
+  on it follows, so the strongest use sets it. Homes, shops, industry and offices on a
+  street are each priced. The street steps up while any use that fills it would pay
+  more, and steps down only when no use fills it. A use that cannot pay what another
+  does stands empty there, and its empty units do not pull the value down: the street
+  has become unsuitable for it. The construction gate follows: a proposed building of
+  one use on a street another use fills has to fill at the street's rent as it
+  stands, not at the floor rent. 0.11.0 let the weakest use decide instead, which one
+  misfit building could use to hold a whole street's rents down.
 - **Household bids.** The game lets a household rent anything below its whole income,
   and its home score does not weigh rent at all, so "what would this home fetch" came
   out as the income of the richest household that wanted it. A household's bid is now
