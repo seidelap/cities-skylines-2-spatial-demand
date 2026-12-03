@@ -326,7 +326,9 @@ a valuation of a home built from the game's own two measures.
   free home offers for a full street only that home's cost plus what the difference
   in quality is worth to it. With no free homes anywhere, households left with none
   compare against the average home, so rents can climb together until offers reach
-  what incomes allow. More homes end that.
+  what incomes allow. More homes end that. The test city has no free homes and no
+  land to build on, and there home rents climbed at every check; see
+  [in-game checks](in-game-checks.md).
 - **Prediction check.** The household census no longer uses a spending estimate. It
   reports income left after rent and bills, the game's own count of goods used, and
   the average wellbeing from spare income. New lines report what recent seekers

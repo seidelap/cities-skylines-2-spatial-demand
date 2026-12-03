@@ -429,6 +429,42 @@ and everything else on Apply, about half a game day per run.
 - **Not checked:** anything with market land value on Apply; homes taken against the
   projection, since no home was free; extractors.
 
+## Version 0.13.1 — no minimum: home rents climb while no home is free
+
+Results, 3 December 2026, game 1.7.0f1, the same city, everything on Apply, three
+quarters of a game day over two sessions.
+
+- **Build:** 0 warnings and 0 errors; 101 of 101 core tests passed.
+- **The city has a housing shortage and no way to build out of it.** No home was
+  free, about 165 of the 300 most recent seekers had been left with none and all of
+  them had since left the city, and the game proposed no building for the
+  construction gate to judge, so nothing is zoned and empty.
+- **Home rents climb.** 25 or 26 of 32 built streets stepped up at every check.
+  Average land value on built streets went from 44.5 to 58.7 and home rents from
+  13,558 to 16,637 a day in the first half day. Nothing in the run would have
+  stopped it short of the highest land value allowed.
+- **Why, read from the log:**
+  - The highest offer sets the price. For one more home in the middle building: rent
+    paid 53 to 65, highest offer 1,479 to 2,073, middle offer 219 to 253, and about
+    155 of 165 seekers offering more than the rent.
+  - The middle seeker offers the going rate, which follows rents up: the typical
+    home's cost went from 343 to 366 a day and the middle offer went with it.
+  - No other yardstick would hold rents down either. Asked what they would pay for
+    their own homes before their wellbeing from spare income turned negative, the
+    sitting tenants' middle answer was 1,179 a day, against 65 paid.
+  - Bills are most of what a home costs here: 53,000 a day in all against 15,000 of
+    rent, and land value moves only the rent.
+- **Letting each building afresh to its tenants and the seekers** (read only) gave
+  the same level, 1,847 in the middle building, because most buildings hold one
+  home, where the rent at which it fills is the highest offer.
+- **Businesses, predicted against measured at half a day,** stock counted: shops
+  revenue 101%, inputs 85%, other costs 98%; industry revenue 104%, other costs 90%;
+  offices revenue 103%, other costs 88%. Industry inputs 49%, still unreliable.
+- **Fixed on the way:** a seeker that had found a home since it was recorded was
+  still counted as having none. It made no difference here, since all had left.
+- **Not checked:** a city with free homes or with land to build on, which is where
+  this valuation would set rents; homes taken against the projection.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
