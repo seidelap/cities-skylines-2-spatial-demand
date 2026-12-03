@@ -537,6 +537,51 @@ hand, everything on Apply. Two runs; the first was spoiled part-way.
 - **Not checked:** rents settling over days with homes free; the preference against
   moving on its own; why the typical home's score fell as the town grew (−49 to −140).
 
+## Version 0.14.2 — the world outside at neutral happiness, and two days with homes free
+
+Results, 3 December 2026, game 1.7.0f1, the same city continued from the 0.14.1
+second run, natural disasters off, four empty blocks zoned for apartments,
+everything on Apply, about two game days (31 land value checks).
+
+- **Build:** 0 warnings and 0 errors; 104 of 104 core tests passed.
+- **The world outside.** The game's neutral happiness is 50 here, not the 45 in its
+  code. Of about 220 seekers that can bid, 73 to 117 were already less happy than
+  that and bid for nothing. For the middle one of the rest a home may cost about
+  400 to 470 a day, rent and bills together, against a typical 260 to 300; that
+  fell to nothing late in the run as seekers' middle happiness fell from 50 to 45.
+- **Bidders:** 43 to 109 at each check, against 125 to 170 in 0.14.1.
+- **Construction is rationed by the bids.** 2 buildings passed in the first minutes,
+  9 by the end, each time seekers with no home had piled up; over 31,000 repeat
+  proposals were rejected as ones that would not fill.
+- **Homes free and rents nearly flat.**
+  - Households 284 to 479; free homes 0 at first, then 20 to 52; after the first
+    quarter day every recent seeker had a home or would take a free one.
+  - Home rent in all 29,695 to 35,371 a day; per household about 105 to 75.
+  - Average land value on built streets rose from 86.5 to 106 while homes were
+    short, held at 108 for eight checks, then crept to 112.9.
+  - Streets stepping up fell from 11 to 13 a check to 3 to 9; stepping down rose
+    from 4 or 5 to 7 to 11.
+- **One favoured street still climbs a full step every check:** nine homes, 34 to 46
+  households bidding for them at 4 to 5 times the rent, land value 48 to 139. The
+  bidders are residents who would move there; the reluctance to move is small
+  beside what the difference in score is worth by the game's curve.
+- **Where industry's rent comes from.** With company entry applied, the bid for a
+  full street of business premises counts every type of company the city has as a
+  bidder, whether or not one is looking, and takes nothing off for where else it
+  could go. The highest such bid is then set against every unit on the street.
+  - 9 or 10 of 11 full business streets had a bid above the rent at every check, at
+    3 to 6 times the rent. Counting only companies really looking, 1 to 3 did.
+  - Industry's rent reached 373,031 a day for 14 companies and stayed there: its
+    streets are at the highest land value allowed. Two days of play earlier it was
+    about 73,000 for 17. Predicted left after everything: −33,000 to −61,000 a day.
+- **Businesses at two days:** industry revenue 96%, other costs 100%; shops revenue
+  107%, other costs 105%.
+- **Zoning by hand:** fill only spreads over cells of the zone clicked on, so it is
+  safe on unzoned cells; the rectangle tool needs a drag, which could not be done
+  with the remote window in the background.
+- **Not checked:** the favoured street reaching its limit; the typical home's score
+  falling as the town grew; a business rule changed to match the one for homes.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
