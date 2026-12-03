@@ -359,15 +359,33 @@ move it. What a home is worth to a household is as in 0.13.
   staying as worth 20 points of the home score more, two points of wellbeing,
   before it bids for another home. The game has no such preference: it moves a
   household to any better-scoring home it finds. The figure is the mod's own.
-- **Leaving the city (0.14.2).** Leaving is always open to a household. The world
+- **Leaving the city (0.14.3).** Leaving is always open to a household. The world
   outside is taken to offer the happiness at which the game's own demand for homes
-  counts the city as neither drawing people nor putting them off (45 unless the
-  game's settings say otherwise). No household bids a rent that would leave it
-  less happy than that; one with a home here gives up one more point first, its
-  reluctance to move. Happiness is half health and half wellbeing, so each point
-  of wellbeing a dearer home costs takes half a point of happiness. Everyone
-  outside is taken to be equally happy, whatever they earn. 0.14.1 used 30, where
-  the game itself starts making unhappy households leave.
+  counts the city as neither drawing people nor putting them off (50 in the test
+  city; the game's code says 45). No household bids a rent at which it would be
+  less happy in that home than outside.
+  - What counts is how happy it would be there, not how happy it is now: a better
+    home makes it happier, a dearer one less. Happiness is half health and half
+    wellbeing, so a home worth 20 points more, score and wellbeing together, makes
+    a household one point happier.
+  - A household with a home is as happy as it is now with what that home is worth
+    to it, and puts up with one point less before leaving, its reluctance to move.
+  - A household with no home yet is taken to be as happy as the average resident is
+    with a home worth what theirs is. That replaces the comparison with the typical
+    home at the typical cost, which followed rents up.
+  - Everyone outside is taken to be equally happy, whatever they earn.
+  - 0.14.1 used 30, where the game itself starts making unhappy households leave.
+    0.14.2 used neutral happiness but held a household to its happiness today,
+    which shut out anyone below it however much a better home would lift them.
+- **Business premises the same way (0.14.3).** Only companies looking for premises
+  now bid for premises on a full street. Each bids for one street at most, the one
+  where it would have most left after the rent there now, and only if that beats
+  the best premises free or being built; its bid is what it would have left before
+  rent, less what it could keep at that other place. Each bid is set against one
+  unit. Before, every type of company the city has counted as a bidder on every
+  street whether or not one was looking, and the highest bid moved every unit; that
+  took industry's streets to the highest land value allowed. Those types still
+  count when a proposed building or a vacant premise is judged.
 - **Unchanged:** an empty home pulls its street down in full; a tenant pulls it down
   only when income less bills no longer covers the rent; a proposed building is
   judged by the rent at which all its homes would be taken.

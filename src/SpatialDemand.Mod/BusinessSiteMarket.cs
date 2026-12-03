@@ -207,9 +207,58 @@ namespace SpatialDemand.Mod
             return best;
         }
 
+        // Premises on a full street as something to bid for: the street and use, the
+        // place and kind of a building that stands for them, and the rent of a unit
+        // like that there now.
+        public struct StreetTarget
+        {
+            public Entity Street;
+            public int Use;
+            public BusinessBook.Place Place;
+            public BuildingPropertyData Property;
+            public double Rent;
+        }
+
+        // Bids for premises on full streets, from companies that are looking for
+        // premises now. Each bids for one street at most: the one where it would have
+        // most left after the rent there now, and only if that beats what it could
+        // keep at the best premises free or being built. Its bid is what it would
+        // have left before rent, less what it could keep at that other place. For each
+        // street and use with a bid, every bid as a multiple of the rent there now,
+        // highest first. Types of company that are not looking do not bid.
+        public Dictionary<(Entity, int), List<double>> StreetBids(View view, IReadOnlyList<StreetTarget> targets, out int bidders)
+        {
+            var result = new Dictionary<(Entity, int), List<double>>();
+            bidders = 0;
+            foreach (var seeker in view.Seekers)
+            {
+                int best = -1;
+                double bestLeft = double.NegativeInfinity, bestGross = 0;
+                for (int t = 0; t < targets.Count; t++)
+                {
+                    if (!Allows(targets[t].Property, seeker)) continue;
+                    var place = targets[t].Place;
+                    place.Rent = 0;
+                    if (!TryQuote(view, seeker, place, out var q)) continue;
+                    double gross = q.Basis.HasValue ? q.Quote.Gross : q.GrossAdvantage;
+                    if (gross - targets[t].Rent > bestLeft) { bestLeft = gross - targets[t].Rent; best = t; bestGross = gross; }
+                }
+                if (best < 0) continue;
+                double bid = bestGross - Math.Max(0, BestOtherMargin(view, seeker, Entity.Null));
+                double rent = Math.Max(1, targets[best].Rent);
+                if (!(bid > rent)) continue;
+                var key = (targets[best].Street, targets[best].Use);
+                if (!result.TryGetValue(key, out var list)) result[key] = list = new List<double>();
+                list.Add(bid / rent);
+                bidders++;
+            }
+            foreach (var list in result.Values) list.Sort((a, b) => b.CompareTo(a));
+            return result;
+        }
+
         // The highest rent at which some seeking company would take premises of this kind
         // at this position and do better than its kind does now. Null if none would.
-        public double? FillPrice(View view, BusinessBook.Place place, BuildingPropertyData property, Entity exclude, out int bidders, bool withEntrants = true)
+        public double? FillPrice(View view, BusinessBook.Place place, BuildingPropertyData property, Entity exclude, out int bidders)
         {
             place.Rent = 0;
             var bids = new List<(double, double)>();
@@ -229,7 +278,7 @@ namespace SpatialDemand.Mod
             // city already has, whether or not one is seeking now. Without this nothing
             // would be built for a type the game has no citywide demand for, and entry
             // would have no premise to fill.
-            if (withEntrants && (Mod.Settings?.CompanyEntry ?? CapabilityMode.Off) == CapabilityMode.Apply)
+            if ((Mod.Settings?.CompanyEntry ?? CapabilityMode.Off) == CapabilityMode.Apply)
                 foreach (var entrant in Entrants(view))
                 {
                     if (!Allows(property, entrant) || !TryQuote(view, entrant, place, out var q)) continue;

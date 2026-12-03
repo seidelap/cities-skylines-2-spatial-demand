@@ -37,14 +37,17 @@ namespace SpatialDemand.Mod
             public HomeValuation Valuation = new HomeValuation();
             // The average resident's home: the game's score of it and what it costs a day.
             public HomeDeal? Typical;
+            // The residents looked at, on average: how happy they are and what their
+            // homes are worth to them. It tells how happy a household with no home
+            // yet would be in a home worth a given amount.
+            public ResidentAnchor? ResidentsOnAverage;
             public int Residents;
             // The scores of the residents' homes looked at, lowest first.
             public readonly List<double> ResidentScores = new List<double>();
-            // For the log: how many seekers would leave the city before paying all their
-            // income allows, how many of those would pay nothing at all, the most a home
-            // may cost those in the middle of them, and the middle happiness of all seekers.
-            public int LeaveBound, LeaveNow;
-            public double MiddleLeaveCost, MiddleHappiness;
+            // For the log: the middle happiness of the seekers that can bid, and how many
+            // of them are held to the world outside rather than to another home here.
+            public double MiddleHappiness;
+            public int HeldByOutside, CanBid;
             public HomeOutcome[]? Outcomes;
             public double?[]? References;
             // Scores of the standing options, per household, computed once; the last
@@ -200,24 +203,17 @@ namespace SpatialDemand.Mod
                 view.Seekers.Add(new HomeSeeker { Income = s.Income, Size = s.Size, NeedsSupport = s.NeedsSupport, CurrentScore = current, CurrentCost = cost, Happiness = s.Happiness });
                 view.MaxRent = Math.Max(view.MaxRent, s.Income);
             }
-            var leaveCosts = new List<double>();
             var happiness = new List<double>();
             foreach (var seeker in view.Seekers)
-            {
-                if (seeker.NeedsSupport) continue;
-                happiness.Add(seeker.Happiness ?? 0);
-                double most = view.Valuation.LeaveCost(seeker);
-                if (!double.IsPositiveInfinity(most)) { leaveCosts.Add(most); if (!(most > 0)) view.LeaveNow++; }
-            }
-            leaveCosts.Sort(); happiness.Sort();
-            view.LeaveBound = leaveCosts.Count;
-            view.MiddleLeaveCost = leaveCosts.Count > 0 ? leaveCosts[leaveCosts.Count / 2] : 0;
+                if (!seeker.NeedsSupport) happiness.Add(seeker.Happiness ?? 0);
+            happiness.Sort();
             view.MiddleHappiness = happiness.Count > 0 ? happiness[happiness.Count / 2] : 0;
-            // The typical resident's home, for households that have none to compare with.
+            // The residents' homes: the typical one for the log, and how happy residents
+            // are with what their homes are worth to them.
             using (var housed = residents.ToEntityArray(Allocator.Temp))
             {
                 var qualities = new Dictionary<Entity, HomeScoreAdapter.OptionQuality>();
-                double scoreSum = 0, costSum = 0; int n = 0;
+                double scoreSum = 0, costSum = 0, happySum = 0, worthSum = 0; int n = 0;
                 int stride = Math.Max(1, housed.Length / MaxResidents);
                 for (int i = 0; i < housed.Length; i += stride)
                 {
@@ -238,12 +234,19 @@ namespace SpatialDemand.Mod
                         qualities[home] = q = adapter.Quality(home, em.GetComponentData<PrefabRef>(home).m_Prefab, em.GetComponentData<Building>(home));
                     double score = HomeScoreAdapter.Score(q, members.Length, children, happy / members.Length);
                     scoreSum += score; view.ResidentScores.Add(score);
-                    costSum += renting.m_Rent + BillsAt(home);
+                    double cost = renting.m_Rent + BillsAt(home);
+                    costSum += cost;
+                    happySum += happy / (double)members.Length;
+                    worthSum += view.Valuation.Total(new HomeSeeker { Income = em.GetComponentData<Household>(housed[i]).m_Income, Size = members.Length }, score, cost);
                     n++;
                 }
                 view.Residents = n;
                 view.ResidentScores.Sort();
-                if (n > 0) view.Typical = new HomeDeal { Score = scoreSum / n, Cost = costSum / n };
+                if (n > 0)
+                {
+                    view.Typical = new HomeDeal { Score = scoreSum / n, Cost = costSum / n };
+                    view.ResidentsOnAverage = new ResidentAnchor { Happiness = happySum / n, Worth = worthSum / n };
+                }
             }
             return view;
         }
@@ -272,7 +275,7 @@ namespace SpatialDemand.Mod
             try
             {
                 view.PrepareProposal();
-                return HomeMarket.FillPrice(view.Seekers, view.Options, view.Options.Count - 1, view.ScoreWithProposal, view.Valuation, view.Typical,
+                return HomeMarket.FillPrice(view.Seekers, view.Options, view.Options.Count - 1, view.ScoreWithProposal, view.Valuation, view.ResidentsOnAverage,
                     Math.Max(maxRent, view.MaxRent));
             }
             finally
@@ -300,7 +303,17 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             if (view.Seekers.Count == 0 || streets.Count == 0) return result;
             view.Outcomes ??= HomeMarket.Settle(view.Seekers, view.Options, view.Score);
-            view.References ??= HomeMarket.References(view.Seekers, view.Outcomes, view.Valuation, view.Typical);
+            if (view.References == null)
+            {
+                view.References = HomeMarket.References(view.Seekers, view.Outcomes, view.Valuation, view.ResidentsOnAverage);
+                for (int h = 0; h < view.Seekers.Count; h++)
+                {
+                    if (view.Seekers[h].NeedsSupport) continue;
+                    view.CanBid++;
+                    var outside = view.Valuation.LeaveWorth(view.Seekers[h], view.ResidentsOnAverage);
+                    if (outside.HasValue && view.References[h].HasValue && outside.Value >= view.References[h]!.Value) view.HeldByOutside++;
+                }
+            }
             var targets = new List<HomeTarget>();
             var qualities = new List<HomeScoreAdapter.OptionQuality>();
             foreach (var s in streets)

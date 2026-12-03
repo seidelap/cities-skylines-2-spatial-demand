@@ -41,6 +41,15 @@ namespace SpatialDemand.Core
         public double Rent, Bills;
     }
 
+    // The city's residents on average: how happy they are, and what their homes are
+    // worth to them (the home score plus wellbeing from what the cost leaves). It
+    // stands for how happy a household is with a home worth that much, so that the
+    // happiness of a household with no home yet can be told for any home.
+    public struct ResidentAnchor
+    {
+        public double Happiness, Worth;
+    }
+
     // What a household ends up with when everyone has chosen by the game's rule.
     public struct HomeOutcome
     {
@@ -71,9 +80,10 @@ namespace SpatialDemand.Core
         // Leaving the city is always open to a household. The world outside is taken
         // to offer this happiness: the level at which the game's own demand for homes
         // counts the city as neither drawing people in nor putting them off. No
-        // household bids a rent that would leave it less happy than that; one that
-        // has a home here gives up a little more first, by its reluctance to move.
-        // (The game itself only has a household leave when it is unhappy, near 30.)
+        // household bids a rent at which it would be less happy in that home than
+        // outside; one that has a home here would put up with a little less first,
+        // by its reluctance to move. (The game itself only has a household leave when
+        // it is unhappy, near 30.)
         public double OutsideHappiness = 45;
 
         // The game's wellbeing for what a home's cost leaves each person, as the game
@@ -93,31 +103,27 @@ namespace SpatialDemand.Core
         public double LeaveHappiness(HomeSeeker seeker) =>
             OutsideHappiness - (double.IsNegativeInfinity(seeker.CurrentScore) ? 0 : StayBonus / (2 * Weight));
 
-        // The most a home may cost a household in a day, rent and bills together,
-        // before it would rather leave the city. The game's happiness is half health
-        // and half wellbeing, so each point of wellbeing lost to a dearer home takes
-        // half a point of happiness. Infinite where even paying all its income would
-        // not bring it that low, or its happiness is not known.
-        public double LeaveCost(HomeSeeker seeker)
+        // What a home has to be worth to a household, score and wellbeing together,
+        // for it to be as happy there as it would be outside the city. Happiness is
+        // half health and half wellbeing, so a home worth 2 x Weight points more
+        // makes a household one point happier. A household with a home is as happy as
+        // it is now with what that home is worth to it; one with no home yet is taken
+        // to be as happy as the average resident is with a home worth what theirs is.
+        // Null where its happiness, or the residents', is not known.
+        public double? LeaveWorth(HomeSeeker seeker, ResidentAnchor? residents)
         {
-            if (!seeker.Happiness.HasValue || !(seeker.Income > 0)) return double.PositiveInfinity;
-            double least = Consumption(seeker, seeker.CurrentCost) - 2 * (seeker.Happiness.Value - LeaveHappiness(seeker));
-            if (Consumption(seeker, seeker.Income) >= least) return double.PositiveInfinity;
-            if (Consumption(seeker, 0) < least) return 0;
-            double lo = 0, hi = seeker.Income;
-            for (int i = 0; i < 40; i++)
-            {
-                double mid = 0.5 * (lo + hi);
-                if (Consumption(seeker, mid) >= least) lo = mid; else hi = mid;
-            }
-            return lo;
+            double perPoint = 2 * Weight;
+            if (!double.IsNegativeInfinity(seeker.CurrentScore))
+                return seeker.Happiness.HasValue
+                    ? Total(seeker, seeker.CurrentScore, seeker.CurrentCost) + perPoint * (LeaveHappiness(seeker) - seeker.Happiness.Value)
+                    : (double?)null;
+            return residents.HasValue ? residents.Value.Worth + perPoint * (OutsideHappiness - residents.Value.Happiness) : (double?)null;
         }
 
         // The most rent a household can pay for a home with these bills: the game lets
-        // it rent anything below its income; here the home's bills come out of that
-        // too, and it stops where it would rather leave the city.
+        // it rent anything below its income; here the home's bills come out of that too.
         public double Ceiling(HomeSeeker seeker, double bills) =>
-            Math.Min(Math.Min(seeker.Income - 0.01, seeker.Income - Math.Max(0, bills)), LeaveCost(seeker) - Math.Max(0, bills));
+            Math.Min(seeker.Income - 0.01, seeker.Income - Math.Max(0, bills));
 
         // The most rent a household would offer for a home: the rent at which the home
         // stops being better than what it gets otherwise (reference, a total as above).
@@ -194,19 +200,23 @@ namespace SpatialDemand.Core
             return outcomes;
         }
 
-        // What each household compares a home against: what it ends up with anyway,
-        // and a household that would stay where it is counts staying for a little
-        // more. A household that ends up with no home compares against the typical
-        // resident's home at the typical cost, as it would be for this household; with
-        // no typical home known it has nothing to compare against.
+        // What a home has to be worth to a household before it bids for it: more than
+        // what it ends up with anyway (a household that would stay where it is counts
+        // staying for a little more), and at least what makes it as happy as it would
+        // be outside the city. A household that ends up with no home has only the
+        // second; with that not known either it has nothing to compare against.
         public static double?[] References(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
-            HomeValuation valuation, HomeDeal? typical)
+            HomeValuation valuation, ResidentAnchor? residents)
         {
             var result = new double?[seekers.Count];
             for (int h = 0; h < seekers.Count; h++)
-                result[h] = outcomes[h].Housed
+            {
+                double? otherwise = outcomes[h].Housed
                     ? valuation.Total(seekers[h], outcomes[h].Score, outcomes[h].Cost) + (outcomes[h].Option < 0 ? valuation.StayBonus : 0)
-                    : typical.HasValue ? valuation.Total(seekers[h], typical.Value.Score, typical.Value.Cost) : (double?)null;
+                    : (double?)null;
+                double? outside = valuation.LeaveWorth(seekers[h], residents);
+                result[h] = otherwise.HasValue && outside.HasValue ? Math.Max(otherwise.Value, outside.Value) : otherwise ?? outside;
+            }
             return result;
         }
 
@@ -249,11 +259,11 @@ namespace SpatialDemand.Core
         // by the game's score, and take the proposal only at a rent within what they
         // would offer for it. Null if too few would offer anything.
         public static double? FillPrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOption> options,
-            int proposal, Func<int, int, double> score, HomeValuation valuation, HomeDeal? typical, double maxRent)
+            int proposal, Func<int, int, double> score, HomeValuation valuation, ResidentAnchor? residents, double maxRent)
         {
             var proposed = options[proposal];
             if (proposed.Units <= 0) return null;
-            var references = References(seekers, Settle(seekers, options, score, proposal), valuation, typical);
+            var references = References(seekers, Settle(seekers, options, score, proposal), valuation, residents);
             var bids = new double?[seekers.Count];
             for (int h = 0; h < seekers.Count; h++)
                 bids[h] = valuation.Bid(seekers[h], score(h, proposal), proposed.Bills, references[h], maxRent);
