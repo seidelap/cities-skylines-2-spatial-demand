@@ -685,8 +685,9 @@ bars respected, local wages and both diagnostics off.
   nothing has changed since one that placed nobody, and before any wait where no
   premises are free; the seeker recorder reads one update in four where the wait is
   long; company entry does nothing where no premises are free. The mod's work fell
-  to 7.9% and then 3.8% of the time. What is left is the sales meter and the seeker
-  recorder at about 1.2% each and the two business passes at about 0.6% each. Most
+  to 7.9% and then to between 3.8% and 5.9% of the time over three stretches. What
+  is left is the sales meter and the seeker recorder at about 1.2% each and the two
+  business passes at 0.6 to 1.6% each, more as premises come free. Most
   of that is still waiting: whichever system reads first in a frame waits for the
   game's jobs, so the sales meter's share rose as the others' fell.
 
