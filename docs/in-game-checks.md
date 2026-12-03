@@ -582,6 +582,33 @@ everything on Apply, about two game days (31 land value checks).
 - **Not checked:** the favoured street reaching its limit; the typical home's score
   falling as the town grew; a business rule changed to match the one for homes.
 
+## Version 0.14.3 — bids by happiness in the home; business bids from real seekers
+
+Results, 3 December 2026, game 1.7.0f1, the same city continued from the 0.14.2
+run, everything on Apply, about three quarters of a game day.
+
+- **Build:** 0 warnings and 0 errors; 104 of 104 core tests passed.
+- **A fault that swamped the run.** With fewer than 20 home seekers recorded, as
+  just after any load, the construction gate lets every proposal through. 21
+  buildings went up at once and about 500 homes stood empty beside 550 households.
+- **Homes, with that many empty.**
+  - Average land value on built streets barely moved, 111.7 to 111.1; 12 to 14
+    streets stepped down at each check and 4 to 10 up.
+  - Home rent in all 38,771 to 39,453 a day while households rose from 505 to 550.
+  - One favoured street of 11 homes still climbed, 26.7 to 41.2.
+  - The move-in projection stayed too fast: 141 predicted against 61, and 134
+    against 36, in a quarter day.
+- **The outside option.** Of about 200 seekers that can bid, 68 to 97 were held by
+  the world outside and the rest by another home here; 23 to 133 bid. Residents
+  averaged happiness 43 to 48, below the 50 taken for outside.
+- **Business bids from real seekers.** 6 to 8 companies bid, on 1 or 2 of 11 full
+  streets. Industry's rent came down from 373,031 to about 327,000 a day, and what
+  industry has left turned from a predicted loss to a predicted 70,000 to 100,000.
+- **Businesses at three quarters of a day:** industry revenue 96%, other costs
+  106%; shops revenue 105%, other costs 110%; offices revenue 92%.
+- **Not checked:** rents settling with a sensible number of homes free; the long
+  fall of industry's rent.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
