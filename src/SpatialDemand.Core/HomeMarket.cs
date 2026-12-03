@@ -32,6 +32,13 @@ namespace SpatialDemand.Core
         public double Score, Cost;
     }
 
+    // A home a household could bid for though none is free there: one like the homes
+    // on a full street, at the rent and bills such a home has now.
+    public sealed class HomeTarget
+    {
+        public double Rent, Bills;
+    }
+
     // What a household ends up with when everyone has chosen by the game's rule.
     public struct HomeOutcome
     {
@@ -54,6 +61,11 @@ namespace SpatialDemand.Core
         public double Weight = 10;
         // The game holds this wellbeing between these.
         public double Least = -40, Most = 40;
+        // A household that would stay where it is has to gain this much, in points of
+        // the home score, before it bids for another home. The game has no such
+        // reluctance: it moves a household to any better-scoring home it finds. Two
+        // points of wellbeing is a figure of the mod's own.
+        public double StayBonus = 20;
 
         public double Total(HomeSeeker seeker, double score, double cost)
         {
@@ -142,44 +154,54 @@ namespace SpatialDemand.Core
             return outcomes;
         }
 
-        // What each household compares a home against: what it ends up with anyway. A
-        // household that ends up with no home compares against the typical resident's
-        // home at the typical cost, as it would be for this household; with no typical
-        // home known it has nothing to compare against.
+        // What each household compares a home against: what it ends up with anyway,
+        // and a household that would stay where it is counts staying for a little
+        // more. A household that ends up with no home compares against the typical
+        // resident's home at the typical cost, as it would be for this household; with
+        // no typical home known it has nothing to compare against.
         public static double?[] References(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
             HomeValuation valuation, HomeDeal? typical)
         {
             var result = new double?[seekers.Count];
             for (int h = 0; h < seekers.Count; h++)
-                result[h] = outcomes[h].Housed ? valuation.Total(seekers[h], outcomes[h].Score, outcomes[h].Cost)
+                result[h] = outcomes[h].Housed
+                    ? valuation.Total(seekers[h], outcomes[h].Score, outcomes[h].Cost) + (outcomes[h].Option < 0 ? valuation.StayBonus : 0)
                     : typical.HasValue ? valuation.Total(seekers[h], typical.Value.Score, typical.Value.Cost) : (double?)null;
             return result;
         }
 
-        // What each household would offer for one more home, highest first, among those
-        // the game's score would send there. Knock-on moves are ignored, which is fair
-        // for a single home.
-        public static List<double> Offers(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
-            IReadOnlyList<double?> references, Func<int, double> scoreOfUnit, double unitBills, HomeValuation valuation, double maxRent)
+        // Bids for homes on full streets. Each household bids for one home at most: among
+        // the targets the game's score ranks above what it ends up with, the one worth
+        // most to it at that home's rent and bills now, and only if that is worth more
+        // than what it ends up with. Its bid is the rent at which that home would stop
+        // being worth more. So no household lifts more than one street, and every bid
+        // is above the rent now. Returns the bids on each target, highest first.
+        public static List<double>[] Bids(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
+            IReadOnlyList<double?> references, IReadOnlyList<HomeTarget> targets, Func<int, int, double> score,
+            HomeValuation valuation, double maxRent)
         {
-            var offers = new List<double>();
+            var bids = new List<double>[targets.Count];
+            for (int t = 0; t < bids.Length; t++) bids[t] = new List<double>();
             for (int h = 0; h < seekers.Count; h++)
             {
-                double s = scoreOfUnit(h);
-                if (!(s > outcomes[h].Score)) continue;
-                var bid = valuation.Bid(seekers[h], s, unitBills, references[h], maxRent);
-                if (bid.HasValue) offers.Add(bid.Value);
+                var seeker = seekers[h];
+                if (seeker.NeedsSupport) continue;
+                int best = -1;
+                double bestWorth = references[h] ?? double.NegativeInfinity, bestScore = 0;
+                for (int t = 0; t < targets.Count; t++)
+                {
+                    if (!(targets[t].Rent < valuation.Ceiling(seeker, targets[t].Bills))) continue;
+                    double s = score(h, t);
+                    if (!(s > outcomes[h].Score)) continue;
+                    double worth = valuation.Total(seeker, s, targets[t].Rent + targets[t].Bills);
+                    if (worth > bestWorth) { bestWorth = worth; best = t; bestScore = s; }
+                }
+                if (best < 0) continue;
+                var bid = valuation.Bid(seeker, bestScore, targets[best].Bills, references[h], maxRent);
+                if (bid.HasValue && bid.Value > targets[best].Rent) bids[best].Add(bid.Value);
             }
-            offers.Sort((a, b) => b.CompareTo(a));
-            return offers;
-        }
-
-        // The rent one more home would fetch: the most any household would offer for it.
-        public static double? OneMorePrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
-            IReadOnlyList<double?> references, Func<int, double> scoreOfUnit, double unitBills, HomeValuation valuation, double maxRent)
-        {
-            var offers = Offers(seekers, outcomes, references, scoreOfUnit, unitBills, valuation, maxRent);
-            return offers.Count > 0 ? offers[0] : (double?)null;
+            foreach (var list in bids) list.Sort((a, b) => b.CompareTo(a));
+            return bids;
         }
 
         // The highest rent per home at which every home in the proposal would be taken

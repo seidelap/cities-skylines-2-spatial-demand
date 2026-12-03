@@ -328,6 +328,26 @@ namespace SpatialDemand.Mod
             double pullSum = 0;
             var reasons = new Dictionary<string, int>();
             var bids = new double?[4];
+            // Homes: each seeker bids for one full street at most, so the bids are
+            // gathered for all streets together before any street is looked at.
+            var homeTargets = new List<HousingProjection.StreetTarget>();
+            foreach (var entry in streets)
+            {
+                if (!units.TryGetValue(entry.Key, out var on) || on.Units[0] <= 0 || on.Occupied[0] < on.Units[0] || on.Building > 0) continue;
+                var like = on.Like[0];
+                homeTargets.Add(new HousingProjection.StreetTarget
+                {
+                    Street = entry.Key, Like = like,
+                    Rent = Math.Max(1, GameReads.RentPerUnit(em, em.GetComponentData<PrefabRef>(like).m_Prefab, (float)entry.Value.Value, economy)),
+                });
+            }
+            Dictionary<Entity, List<double>>? homeBids = null;
+            if (homeTargets.Count > 0)
+            {
+                homes ??= housing.Build(economy);
+                if (homes != null) homeBids = housing.StreetBids(homes, homeTargets);
+            }
+            priced += homeTargets.Count;
             foreach (var entry in streets)
             {
                 var street = entry.Value;
@@ -345,23 +365,21 @@ namespace SpatialDemand.Mod
                         bool fills = u.Occupied[use] >= u.Units[use];
                         if (!fills) someEmpty = true;
                         if (!fills || u.Building > 0) continue;
+                        if (use == 0) continue;
                         var like = u.Like[use];
                         var likePrefab = em.GetComponentData<PrefabRef>(like).m_Prefab;
-                        if (use == 0)
-                        {
-                            homes ??= housing.Build(economy);
-                            if (homes != null) bids[use] = housing.OneMoreFillPrice(homes, like);
-                        }
-                        else
-                        {
-                            premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
-                            var pos = em.GetComponentData<Game.Objects.Transform>(like).m_Position;
-                            bids[use] = business.FillPrice(premises,
-                                new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(like).m_CurvePosition },
-                                em.GetComponentData<BuildingPropertyData>(likePrefab), Entity.Null, out _);
-                        }
+                        premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+                        var pos = em.GetComponentData<Game.Objects.Transform>(like).m_Position;
+                        bids[use] = business.FillPrice(premises,
+                            new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(like).m_CurvePosition },
+                            em.GetComponentData<BuildingPropertyData>(likePrefab), Entity.Null, out _);
                         priced++;
                     }
+                    // The bids for homes on this street, highest first, each set against one
+                    // home: a street with ten homes needs ten bidders to be pulled up in full.
+                    List<double>? onThisStreet = null;
+                    homeBids?.TryGetValue(entry.Key, out onThisStreet);
+                    int nextBid = 0;
                     // Every unit pulls on the street, weighted by the rent it stands for.
                     foreach (var (building, prefab, use, n) in u.Buildings)
                     {
@@ -384,7 +402,7 @@ namespace SpatialDemand.Mod
                                     // The game lets it stay while the rent is below its income; the home's bills come first.
                                     canPay = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates) - bills;
                                 }
-                                if (use != 0) bid = null;
+                                bid = use == 0 && onThisStreet != null && nextBid < onThisStreet.Count ? onThisStreet[nextBid++] * rent : (double?)null;
                             }
                             else if (em.HasComponent<CompanyData>(renter))
                             {
@@ -415,6 +433,16 @@ namespace SpatialDemand.Mod
                 street.Last = step;
                 street.HasUnits = u != null && u.Total > 0;
             }
+            // How the bids for homes fell, for the log.
+            string homeBidsText = "";
+            if (homeBids != null)
+            {
+                var all = homeBids.Values.SelectMany(v => v).OrderBy(v => v).ToList();
+                homeBidsText = all.Count == 0
+                    ? $"no household bids for a home on any of {homeTargets.Count} full home streets; "
+                    : $"{all.Count} households bid for a home on {homeBids.Count} of {homeTargets.Count} full home streets, {homeBids.Values.Max(v => v.Count)} on the one with most; " +
+                      $"bids from {all[0]:F2} to {all[all.Count - 1]:F2} times the rent there, middle {all[all.Count / 2]:F2}; ";
+            }
             // Beside the game's own value, for the log.
             double gameSum = 0, marketSum = 0; int n2 = 0;
             foreach (var s in streets)
@@ -424,6 +452,7 @@ namespace SpatialDemand.Mod
             }
             Mod.Log.Info($"market-land-value check {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
                          $"one more unit priced for {priced} uses that fill their street; average pull on {weighed} streets with units {(weighed > 0 ? pullSum / weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
+                         homeBidsText +
                          (homes != null ? $"homes valued by the game's score plus wellbeing from spare income: the typical home among {homes.Residents} residents looked at " +
                                           (homes.Typical.HasValue ? $"scores {homes.Typical.Value.Score:F0} and costs {homes.Typical.Value.Cost:F0} a day" : "is not known") +
                                           "; " : "") +

@@ -260,48 +260,45 @@ namespace SpatialDemand.Mod
             }
         }
 
-        // The highest rent one more home like an existing building would fetch.
-        public double? OneMoreFillPrice(View view, Entity like)
+        // The homes on a full street as something to bid for: the street, a building
+        // that stands for its homes, and the rent a home like that has there now.
+        public struct StreetTarget
         {
-            var offers = OneMoreOffers(view, like);
-            return offers.Count > 0 ? offers[0] : (double?)null;
+            public Entity Street, Like;
+            public double Rent;
         }
 
-        // The game's quality figures for a building's homes, for scoring it for a household.
-        public HomeScoreAdapter.OptionQuality QualityOf(Entity building) =>
-            adapter.Quality(building, EntityManager.GetComponentData<PrefabRef>(building).m_Prefab, EntityManager.GetComponentData<Building>(building));
-
-        // What each recent seeker would offer for one more home like an existing
-        // building, highest first.
-        public List<double> OneMoreOffers(View view, Entity like)
+        // Bids for homes on full streets. Each recent seeker bids for one street at
+        // most: the one whose home is worth most to it at the rent now, if that beats
+        // what it gets otherwise. For each street with a bid, every bid as a multiple
+        // of the rent there now, highest first.
+        public Dictionary<Entity, List<double>> StreetBids(View view, IReadOnlyList<StreetTarget> streets)
         {
+            var result = new Dictionary<Entity, List<double>>();
             var em = EntityManager;
-            if (view.Seekers.Count == 0 || !em.HasComponent<PrefabRef>(like)) return new List<double>();
+            if (view.Seekers.Count == 0 || streets.Count == 0) return result;
             view.Outcomes ??= HomeMarket.Settle(view.Seekers, view.Options, view.Score);
             view.References ??= HomeMarket.References(view.Seekers, view.Outcomes, view.Valuation, view.Typical);
-            var quality = adapter.Quality(like, em.GetComponentData<PrefabRef>(like).m_Prefab, em.GetComponentData<Building>(like));
-            return HomeMarket.Offers(view.Seekers, view.Outcomes, view.References,
-                h => HomeScoreAdapter.Score(quality, view.Households[h].Size, view.Households[h].Children, view.Households[h].Happiness),
-                costs.HomeBills(like, em.GetComponentData<PrefabRef>(like).m_Prefab, view.Economy), view.Valuation, Math.Max(1, view.MaxRent));
-        }
-
-        // What each recent seeker would offer for a home like the typical resident's,
-        // with the typical bills taken as none: a reading of what homes are worth to
-        // the households looking, to set beside the rents paid. Sorted, lowest first.
-        public List<double> OffersForTypical(View view)
-        {
-            var offers = new List<double>();
-            if (!view.Typical.HasValue) return offers;
-            view.Outcomes ??= HomeMarket.Settle(view.Seekers, view.Options, view.Score);
-            view.References ??= HomeMarket.References(view.Seekers, view.Outcomes, view.Valuation, view.Typical);
-            for (int h = 0; h < view.Seekers.Count; h++)
+            var targets = new List<HomeTarget>();
+            var qualities = new List<HomeScoreAdapter.OptionQuality>();
+            foreach (var s in streets)
             {
-                // A touch better than the typical home, so that a household with none prefers it.
-                var bid = view.Valuation.Bid(view.Seekers[h], view.Typical.Value.Score + 0.001, 0, view.References[h], Math.Max(1, view.MaxRent));
-                if (bid.HasValue && view.Typical.Value.Score > view.Outcomes[h].Score) offers.Add(bid.Value);
+                var prefab = em.GetComponentData<PrefabRef>(s.Like).m_Prefab;
+                targets.Add(new HomeTarget { Rent = s.Rent, Bills = costs.HomeBills(s.Like, prefab, view.Economy) });
+                qualities.Add(adapter.Quality(s.Like, prefab, em.GetComponentData<Building>(s.Like)));
             }
-            offers.Sort();
-            return offers;
+            var bids = HomeMarket.Bids(view.Seekers, view.Outcomes, view.References, targets,
+                (h, t) => HomeScoreAdapter.Score(qualities[t], view.Households[h].Size, view.Households[h].Children, view.Households[h].Happiness),
+                view.Valuation, Math.Max(1, view.MaxRent));
+            for (int t = 0; t < streets.Count; t++)
+            {
+                if (bids[t].Count == 0) continue;
+                double rent = Math.Max(1, streets[t].Rent);
+                var ratios = new List<double>(bids[t].Count);
+                foreach (double bid in bids[t]) ratios.Add(bid / rent);
+                result[streets[t].Street] = ratios;
+            }
+            return result;
         }
     }
 }

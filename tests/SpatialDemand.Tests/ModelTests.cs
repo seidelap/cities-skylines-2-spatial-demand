@@ -119,9 +119,9 @@ internal static class ModelTests
         // Homes
         HomeSeeker S(double income, double current = double.NegativeInfinity) => new HomeSeeker { Income = income, CurrentScore = current };
         // No wellbeing from spare income: a household offers all the game lets it pay.
-        var plain = new HomeValuation();
+        var plain = new HomeValuation { StayBonus = 0 };
         // Wellbeing from -40 with nothing to spare to +40 at 800 a person, a point for every 10.
-        var felt = new HomeValuation { Wellbeing = spare => spare / 10 - 40 };
+        var felt = new HomeValuation { Wellbeing = spare => spare / 10 - 40, StayBonus = 0 };
         test("households take the best home they can afford", () =>
         {
             var seekers = new[] { S(100), S(100) };
@@ -227,17 +227,48 @@ internal static class ModelTests
             var stays = HomeMarket.Settle(seekers, options, (h, o) => 9, 0);
             Near(7, stays[0].Score); Near(30, stays[0].Cost); Assert.Equal(-1, stays[0].Option);
         });
-        test("one extra home goes to the household that would offer most among those that prefer it", () =>
+        test("a household bids for one home only, the one worth most to it at its rent now", () =>
         {
-            var seekers = new[] { S(300, 10), S(200, 0) };
+            // Two full streets: a home scoring 100 at rent 300, and one scoring 60 at rent 100.
+            var targets = new[] { new HomeTarget { Rent = 300 }, new HomeTarget { Rent = 100 } };
+            double Score(int h, int t) => t == 0 ? 100 : 60;
+            // A household with a home scoring 0 that costs 200, with 1,000 a day: the dearer home
+            // is worth 400 to it, no more than its own, and the cheaper one 460, so it bids for that one only.
+            var poorer = new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 };
+            // One with 3,000 a day keeps the game's highest wellbeing at either rent, so the
+            // better home is worth more to it.
+            var richer = new HomeSeeker { Income = 3000, CurrentScore = 0, CurrentCost = 200 };
+            var seekers = new[] { poorer, richer };
             var outcomes = HomeMarket.Settle(seekers, new List<HomeOption>(), (h, o) => 0);
-            var references = HomeMarket.References(seekers, outcomes, plain, null);
-            var price = HomeMarket.OneMorePrice(seekers, outcomes, references, h => 5, 0, plain, 1000);
-            Near(199.99, price!.Value, 1e-6);
-            Assert.True(HomeMarket.OneMorePrice(seekers, outcomes, references, h => -1, 0, plain, 1000) == null);
-            // Every offer, highest first: both prefer a home scoring 20.
-            var offers = HomeMarket.Offers(seekers, outcomes, references, h => 20, 0, plain, 1000);
-            Assert.Equal(2, offers.Count); Near(299.99, offers[0], 1e-6); Near(199.99, offers[1], 1e-6);
+            var references = HomeMarket.References(seekers, outcomes, felt, null);
+            var bids = HomeMarket.Bids(seekers, outcomes, references, targets, Score, felt, 5000);
+            Assert.Equal(1, bids[0].Count); Assert.Equal(1, bids[1].Count);
+            Near(2300, bids[0][0], 1e-6); // the richer household, as in the test above
+            Near(260, bids[1][0], 1e-6);  // 60 more score is worth 60 more than the 200 it pays
+        });
+        test("a household that would stay bids only for a home worth more than staying by the stay bonus", () =>
+        {
+            var seekers = new[] { new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 } };
+            var outcomes = HomeMarket.Settle(seekers, new List<HomeOption>(), (h, o) => 0);
+            var reluctant = new HomeValuation { Wellbeing = spare => spare / 10 - 40, StayBonus = 50 };
+            var references = HomeMarket.References(seekers, outcomes, reluctant, null);
+            Near(450, references[0]!.Value);
+            // A home scoring 40 more at the rent it pays now is not worth the move.
+            Assert.Equal(0, HomeMarket.Bids(seekers, outcomes, references, new[] { new HomeTarget { Rent = 200 } }, (h, t) => 40, reluctant, 5000)[0].Count);
+            // One scoring 100 more is, and the bid is 50 short of what it would be without the bonus.
+            Near(250, HomeMarket.Bids(seekers, outcomes, references, new[] { new HomeTarget { Rent = 200 } }, (h, t) => 100, reluctant, 5000)[0][0], 1e-6);
+            // A household with no home has nothing to stay in.
+            var newcomer = new[] { new HomeSeeker { Income = 1000 } };
+            var none = HomeMarket.Settle(newcomer, new List<HomeOption>(), (h, o) => 0);
+            Near(felt.Total(newcomer[0], 10, 300), HomeMarket.References(newcomer, none, reluctant, new HomeDeal { Score = 10, Cost = 300 })[0]!.Value);
+        });
+        test("no household bids for a home whose rent now is above its bid, or one it cannot afford", () =>
+        {
+            var seekers = new[] { new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 }, new HomeSeeker { Income = 150 } };
+            var outcomes = HomeMarket.Settle(seekers, new List<HomeOption>(), (h, o) => 0);
+            var references = HomeMarket.References(seekers, outcomes, felt, null);
+            // Scoring 100 it is worth 300 a day to the first household; at 350 it does not bid. The second cannot pay 350.
+            Assert.Equal(0, HomeMarket.Bids(seekers, outcomes, references, new[] { new HomeTarget { Rent = 350 } }, (h, t) => 100, felt, 5000)[0].Count);
         });
 
         // Market land value

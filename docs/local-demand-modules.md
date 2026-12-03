@@ -29,6 +29,9 @@ from the source snapshot in [references](references.md), not the current game.
   sectors losing money in a young city.
 - **Version 0.13 values a home by the game's home score plus its wellbeing from spare
   income,** in place of 0.12's spending estimate. See "Built in 0.13" below.
+- **Version 0.14 has each household bid for one home only, sets each bid against
+  one home on the street, and adds a preference against moving.** See "Built in
+  0.14" below.
 - **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
   source. Systems live for the whole game session, so every capability and service
   now forgets the loaded city before another save loads. See
@@ -335,6 +338,30 @@ a valuation of a home built from the game's own two measures.
   would offer for a home like the average resident's, and how the offers for one
   more home spread beside the rent paid. The game's live economy settings are
   logged once per city.
+
+### Built in 0.14
+
+No new setting. This changes who bids for homes on a full street and how those bids
+move it. What a home is worth to a household is as in 0.13.
+
+- **One bid per household.** A household bids for one home at most: among the full
+  streets whose homes the game's score ranks above what it gets otherwise, the one
+  worth most to it at the rent there now, and only if that is worth more than what
+  it gets otherwise. Its bid is the rent at which that home would stop being worth
+  more. Before, every household bid on every street, and the highest bid on each
+  street moved all of it.
+- **Each bid is set against one home.** A street's bids, highest first, are set one
+  each against its occupied homes: the home's tenant stays, but its rent is pulled
+  up by what the household that would take its place would pay. Homes with no bid
+  against them are not pulled up. So a street of ten homes needs ten bidders to
+  take a full step, and one rich newcomer moves it by a tenth of one.
+- **A preference against moving.** A household that would stay where it is counts
+  staying as worth 20 points of the home score more, two points of wellbeing,
+  before it bids for another home. The game has no such preference: it moves a
+  household to any better-scoring home it finds. The figure is the mod's own.
+- **Unchanged:** an empty home pulls its street down in full; a tenant pulls it down
+  only when income less bills no longer covers the rent; a proposed building is
+  judged by the rent at which all its homes would be taken.
 
 ## Downstream effects of each thing the mod writes
 
