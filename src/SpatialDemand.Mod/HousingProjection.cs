@@ -40,6 +40,11 @@ namespace SpatialDemand.Mod
             public int Residents;
             // The scores of the residents' homes looked at, lowest first.
             public readonly List<double> ResidentScores = new List<double>();
+            // For the log: how many seekers would leave the city before paying all their
+            // income allows, the most a home may cost those in the middle of them, and
+            // the middle happiness of all seekers.
+            public int LeaveBound;
+            public double MiddleLeaveCost, MiddleHappiness;
             public HomeOutcome[]? Outcomes;
             public double?[]? References;
             // Scores of the standing options, per household, computed once; the last
@@ -188,9 +193,22 @@ namespace SpatialDemand.Mod
                     cost = rentNow + BillsAt(home);
                 }
                 view.Households.Add(s);
-                view.Seekers.Add(new HomeSeeker { Income = s.Income, Size = s.Size, NeedsSupport = s.NeedsSupport, CurrentScore = current, CurrentCost = cost });
+                view.Seekers.Add(new HomeSeeker { Income = s.Income, Size = s.Size, NeedsSupport = s.NeedsSupport, CurrentScore = current, CurrentCost = cost, Happiness = s.Happiness });
                 view.MaxRent = Math.Max(view.MaxRent, s.Income);
             }
+            var leaveCosts = new List<double>();
+            var happiness = new List<double>();
+            foreach (var seeker in view.Seekers)
+            {
+                if (seeker.NeedsSupport) continue;
+                happiness.Add(seeker.Happiness ?? 0);
+                double most = view.Valuation.LeaveCost(seeker);
+                if (!double.IsPositiveInfinity(most)) leaveCosts.Add(most);
+            }
+            leaveCosts.Sort(); happiness.Sort();
+            view.LeaveBound = leaveCosts.Count;
+            view.MiddleLeaveCost = leaveCosts.Count > 0 ? leaveCosts[leaveCosts.Count / 2] : 0;
+            view.MiddleHappiness = happiness.Count > 0 ? happiness[happiness.Count / 2] : 0;
             // The typical resident's home, for households that have none to compare with.
             using (var housed = residents.ToEntityArray(Allocator.Temp))
             {

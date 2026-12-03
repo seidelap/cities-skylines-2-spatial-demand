@@ -359,6 +359,13 @@ move it. What a home is worth to a household is as in 0.13.
   staying as worth 20 points of the home score more, two points of wellbeing,
   before it bids for another home. The game has no such preference: it moves a
   household to any better-scoring home it finds. The figure is the mod's own.
+- **Leaving the city (0.14.1).** Leaving is always open to a household, and the game
+  has it leave when it is unhappy: the chance starts near happiness 30 and below
+  that a household is gone within about a day. No household bids a rent that would
+  take its own happiness under 30. Happiness is half health and half wellbeing,
+  so each point of wellbeing a dearer home costs takes half a point of happiness. A
+  happy household is not limited by this, since the wellbeing from spare income
+  cannot fall by more than 80 points in all.
 - **Unchanged:** an empty home pulls its street down in full; a tenant pulls it down
   only when income less bills no longer covers the rent; a proposed building is
   judged by the rent at which all its homes would be taken.

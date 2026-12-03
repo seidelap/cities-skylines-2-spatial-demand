@@ -462,7 +462,7 @@ namespace SpatialDemand.Mod
                          homeBidsText +
                          (homes != null ? $"homes valued by the game's score plus wellbeing from spare income: the typical home among {homes.Residents} residents looked at " +
                                           (homes.Typical.HasValue ? $"scores {homes.Typical.Value.Score:F0} and costs {homes.Typical.Value.Cost:F0} a day" : "is not known") +
-                                          "; " : "") +
+                                          $"; {homes.LeaveBound} of the seekers that can bid would leave the city before paying all their income allows, a home may cost the middle one of those {homes.MiddleLeaveCost:F0} a day, middle happiness of seekers {homes.MiddleHappiness:F0}; " : "") +
                          $"average on built streets: market {(n2 > 0 ? marketSum / n2 : 0):F1}, game {(n2 > 0 ? gameSum / n2 : 0):F1}; " +
                          $"reasons {string.Join(", ", reasons.Select(r => r.Key + "=" + r.Value))}; {timer.Elapsed.TotalMilliseconds:F0} ms");
             foreach (var s in streets.Where(s => units.ContainsKey(s.Key)).OrderByDescending(s => units[s.Key].Total).Take(3))

@@ -14,6 +14,8 @@ namespace SpatialDemand.Core
         public double CurrentScore = double.NegativeInfinity;
         // What the home it has costs it in a day: rent plus the home's own bills.
         public double CurrentCost;
+        // The average happiness of its members now, 0 to 100, where it is known.
+        public double? Happiness;
     }
 
     // Free homes in one building or proposal, at one rent per home. Bills are what a
@@ -66,18 +68,48 @@ namespace SpatialDemand.Core
         // reluctance: it moves a household to any better-scoring home it finds. Two
         // points of wellbeing is a figure of the mod's own.
         public double StayBonus = 20;
+        // Leaving the city is always open to a household, and the game has it leave
+        // when it is unhappy: the chance starts near this happiness and below it a
+        // household is gone within about a day. No household bids a rent that would
+        // take its own happiness under it.
+        public double LeaveHappiness = 30;
 
-        public double Total(HomeSeeker seeker, double score, double cost)
+        // The game's wellbeing for what a home's cost leaves each person, as the game
+        // holds it; none either way for a household with no income, as in the game.
+        public double Consumption(HomeSeeker seeker, double cost)
         {
-            if (!(seeker.Income > 0)) return score;
+            if (!(seeker.Income > 0)) return 0;
             double spare = Math.Max(0, seeker.Income - Math.Max(0, cost)) / Math.Max(1, seeker.Size);
-            return score + Weight * Math.Min(Most, Math.Max(Least, Wellbeing(spare)));
+            return Math.Min(Most, Math.Max(Least, Wellbeing(spare)));
+        }
+
+        public double Total(HomeSeeker seeker, double score, double cost) => score + Weight * Consumption(seeker, cost);
+
+        // The most a home may cost a household in a day, rent and bills together,
+        // before it would rather leave the city. The game's happiness is half health
+        // and half wellbeing, so each point of wellbeing lost to a dearer home takes
+        // half a point of happiness. Infinite where even paying all its income would
+        // not make it unhappy enough to leave, or its happiness is not known.
+        public double LeaveCost(HomeSeeker seeker)
+        {
+            if (!seeker.Happiness.HasValue || !(seeker.Income > 0)) return double.PositiveInfinity;
+            double least = Consumption(seeker, seeker.CurrentCost) - 2 * (seeker.Happiness.Value - LeaveHappiness);
+            if (Consumption(seeker, seeker.Income) >= least) return double.PositiveInfinity;
+            if (Consumption(seeker, 0) < least) return 0;
+            double lo = 0, hi = seeker.Income;
+            for (int i = 0; i < 40; i++)
+            {
+                double mid = 0.5 * (lo + hi);
+                if (Consumption(seeker, mid) >= least) lo = mid; else hi = mid;
+            }
+            return lo;
         }
 
         // The most rent a household can pay for a home with these bills: the game lets
-        // it rent anything below its income; here the home's bills come out of that too.
+        // it rent anything below its income; here the home's bills come out of that
+        // too, and it stops where it would rather leave the city.
         public double Ceiling(HomeSeeker seeker, double bills) =>
-            Math.Min(seeker.Income - 0.01, seeker.Income - Math.Max(0, bills));
+            Math.Min(Math.Min(seeker.Income - 0.01, seeker.Income - Math.Max(0, bills)), LeaveCost(seeker) - Math.Max(0, bills));
 
         // The most rent a household would offer for a home: the rent at which the home
         // stops being better than what it gets otherwise (reference, a total as above).

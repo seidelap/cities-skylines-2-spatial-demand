@@ -168,6 +168,25 @@ internal static class ModelTests
             Assert.True(plain.Bid(new HomeSeeker { Income = 9000, NeedsSupport = true }, 5, 0, null, 5000) == null);
             Near(700, plain.Bid(new HomeSeeker { Income = 9000 }, 5, 0, null, 700)!.Value);
         });
+        test("no household bids a rent that would make it unhappy enough to leave the city", () =>
+        {
+            // With no home and 1,000 a day it has the game's highest wellbeing from spare income, 40.
+            // Ten points of happiness above where the game has it leave are twenty points of that
+            // wellbeing: it keeps 600 a day, so a home may cost it 400.
+            var nearLeaving = new HomeSeeker { Income = 1000, Happiness = 40 };
+            Near(400, felt.LeaveCost(nearLeaving), 1e-6);
+            Near(400, felt.Bid(nearLeaving, 5, 0, null, 5000)!.Value, 1e-6);
+            Near(350, felt.Bid(nearLeaving, 5, 50, null, 5000)!.Value, 1e-6);
+            // A happy household would stay even paying all it earns, so only its income limits it.
+            Assert.True(double.IsPositiveInfinity(felt.LeaveCost(new HomeSeeker { Income = 1000, Happiness = 80 })));
+            Near(999.99, felt.Bid(new HomeSeeker { Income = 1000, Happiness = 80 }, 5, 0, null, 5000)!.Value, 1e-6);
+            // One already unhappy enough to leave bids for nothing, and one whose happiness is not known is not limited.
+            Assert.True(felt.Bid(new HomeSeeker { Income = 1000, Happiness = 25 }, 5, 0, null, 5000) == null);
+            Assert.True(double.IsPositiveInfinity(felt.LeaveCost(new HomeSeeker { Income = 1000 })));
+            // A tenant paying 500 has wellbeing 10 from what is left; five points of happiness to
+            // spare are ten of wellbeing, which a cost of 600 would use up.
+            Near(600, felt.LeaveCost(new HomeSeeker { Income = 1000, Happiness = 35, CurrentScore = 0, CurrentCost = 500 }), 1e-6);
+        });
         test("a household with no home compares against the typical resident's home", () =>
         {
             var seekers = new[] { new HomeSeeker { Income = 1000, CurrentScore = 20, CurrentCost = 200 }, new HomeSeeker { Income = 600 } };
