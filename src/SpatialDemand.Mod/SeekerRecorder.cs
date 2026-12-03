@@ -50,6 +50,7 @@ namespace SpatialDemand.Mod
         // A household still looking is read again this often, not at every pass.
         private const uint RereadFrames = 1024;
         private uint lastForget;
+        private int skipUpdates;
 
         private bool stopped;
 
@@ -147,9 +148,16 @@ namespace SpatialDemand.Mod
             if (!Wanted) { recent.Clear(); return; }
             // The window is kept whether or not any household is looking right now.
             if (seekers.IsEmpty) { ForgetOld(simulation.frameIndex); return; }
+            // Reading households means waiting for the game's jobs first. Where that
+            // wait is long, which is a large city, households also wait many updates
+            // for the game's search to reach them, so three updates in four are skipped.
+            if (skipUpdates > 0) { skipUpdates--; return; }
             try
             {
+                long waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 EntityManager.CompleteAllTrackedJobs();
+                double waitedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - waitStarted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (waitedMs > 2) skipUpdates = 3;
                 var em = EntityManager;
                 var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
                 var workers = GetComponentLookup<Worker>(true);

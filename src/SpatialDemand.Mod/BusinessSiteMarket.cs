@@ -207,6 +207,37 @@ namespace SpatialDemand.Mod
 
         public bool HasSeekers => !seekers.IsEmpty;
 
+        // Read without waiting for the game's jobs, to tell whether anything has
+        // changed since a pass that found nothing to do: how many buildings have
+        // premises on the market or being built, and which companies are looking.
+        public int PremisesOpen => premisesFree.CalculateEntityCountWithoutFiltering() + premisesBuilding.CalculateEntityCountWithoutFiltering();
+
+        // Premises a company could take now or once built, counted after waiting only
+        // for the jobs that write tenant lists, which is far less than all of them.
+        public int FreePremisesNow()
+        {
+            var em = EntityManager;
+            em.CompleteDependencyBeforeRO<Renter>();
+            int free = premisesBuilding.CalculateEntityCountWithoutFiltering();
+            using var entities = premisesFree.ToEntityArray(Allocator.Temp);
+            foreach (var b in entities)
+            {
+                bool taken = false;
+                foreach (var r in em.GetBuffer<Renter>(b, true))
+                    if (em.HasComponent<CompanyData>(r.m_Renter)) { taken = true; break; }
+                if (!taken) free++;
+            }
+            return free;
+        }
+
+        public ulong SeekersKey()
+        {
+            using var entities = seekers.ToEntityArray(Allocator.Temp);
+            ulong key = (ulong)entities.Length;
+            foreach (var e in entities) key = unchecked(key * 1099511628211UL ^ (uint)e.Index ^ ((ulong)(uint)e.Version << 32));
+            return key;
+        }
+
         // Reads seekers, premises, company records and site records. Call after completing
         // jobs. Company and site records are read again every 256 frames in a small
         // city and less often in a large one (see BusinessBook.RefreshInterval).

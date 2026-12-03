@@ -44,6 +44,10 @@ namespace SpatialDemand.Mod
         private string nearest = "";
         private double nearestLeft = double.NegativeInfinity;
         private MarketLandValueSystem landValue = null!;
+        private readonly bool[] idle = new bool[2];
+        private readonly int[] lastOpen = new int[2];
+        private readonly ulong[] lastLooking = new ulong[2];
+        private readonly uint[] lastFull = new uint[2];
         private uint lastSummary, lastNoneCommercial, lastNoneIndustrial, lastHeldCommercial, lastHeldIndustrial;
         private bool industrialStopped;
 
@@ -65,7 +69,7 @@ namespace SpatialDemand.Mod
         // Nothing to undo: the game's own search takes over. Pending receipts are still
         // checked by Maintain.
         public override void Release() { ReleaseHeld("the capability left Apply"); market.SkipIdleIndustry(CapabilityName, false); }
-        protected override void ForgetCity() { pending.Clear(); market.Held.Clear(); turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity; }
+        protected override void ForgetCity() { idle[0] = idle[1] = false; pending.Clear(); market.Held.Clear(); turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity; }
 
         // Waiting only makes sense while rents can fall to meet the company: while
         // market land value is acting, not merely set to.
@@ -144,10 +148,25 @@ namespace SpatialDemand.Mod
         private void Pass(bool apply, bool commercial)
         {
             if (!market.HasSeekers && market.Held.Count == 0) { Summary(); return; }
+            uint frame = simulation.frameIndex;
+            // A pass has to wait for the game's jobs before it reads anything, which in
+            // a large city takes longer than the pass itself. So after a pass that
+            // placed nobody, the next ones are skipped while the same companies are
+            // looking and the same number of buildings have premises open, for up to
+            // 256 frames. A company kept waiting has its search off and is not among
+            // those looking; when the game switches it back on, that is a change.
+            int sector = commercial ? 1 : 0;
+            int open = market.PremisesOpen;
+            ulong looking = market.SeekersKey();
+            if (idle[sector] && open == lastOpen[sector] && looking == lastLooking[sector] && unchecked(frame - lastFull[sector]) < 256) { Summary(); return; }
+            idle[sector] = true; lastOpen[sector] = open; lastLooking[sector] = looking; lastFull[sector] = frame;
+            // With no premises free or being built there is nobody to place, and
+            // nobody to keep waiting either: a company is only kept waiting where it
+            // was quoted for premises and none paid.
+            if (market.Held.Count == 0 && market.FreePremisesNow() == 0) { Summary(); return; }
             EntityManager.CompleteAllTrackedJobs();
             var em = EntityManager;
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
-            uint frame = simulation.frameIndex;
             float radius = Mod.Settings?.NearbyRadiusMetres ?? 500;
             var view = market.Build(frame, radius, economy);
             // A company being kept waiting is quoted again every 256 frames rather
@@ -182,6 +201,7 @@ namespace SpatialDemand.Mod
                 }
             int cap = Math.Max(1, Mod.Settings?.BusinessPlacementsPerPass ?? 4);
             var placements = SiteMatching.Assign(margins, cap);
+            if (placements.Count > 0) idle[sector] = false;
             foreach (var p in placements)
             {
                 var seeker = seekers[p.Company];
