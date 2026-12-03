@@ -41,9 +41,9 @@ namespace SpatialDemand.Mod
             // The scores of the residents' homes looked at, lowest first.
             public readonly List<double> ResidentScores = new List<double>();
             // For the log: how many seekers would leave the city before paying all their
-            // income allows, the most a home may cost those in the middle of them, and
-            // the middle happiness of all seekers.
-            public int LeaveBound;
+            // income allows, how many of those would pay nothing at all, the most a home
+            // may cost those in the middle of them, and the middle happiness of all seekers.
+            public int LeaveBound, LeaveNow;
             public double MiddleLeaveCost, MiddleHappiness;
             public HomeOutcome[]? Outcomes;
             public double?[]? References;
@@ -131,6 +131,10 @@ namespace SpatialDemand.Mod
             costs.Refresh(simulation.frameIndex);
             var view = new View { Economy = economy };
             view.Valuation = new HomeValuation { Wellbeing = adapter.ConsumptionWellbeing };
+            // What the world outside is taken to offer: the happiness at which the game's
+            // demand for homes counts the city as neither drawing people nor putting them off.
+            var demand = GetEntityQuery(ComponentType.ReadOnly<DemandParameterData>());
+            if (!demand.IsEmptyIgnoreFilter) view.Valuation.OutsideHappiness = demand.GetSingleton<DemandParameterData>().m_NeutralHappiness;
             var bills = new Dictionary<Entity, double>();
             double BillsAt(Entity home)
             {
@@ -203,7 +207,7 @@ namespace SpatialDemand.Mod
                 if (seeker.NeedsSupport) continue;
                 happiness.Add(seeker.Happiness ?? 0);
                 double most = view.Valuation.LeaveCost(seeker);
-                if (!double.IsPositiveInfinity(most)) leaveCosts.Add(most);
+                if (!double.IsPositiveInfinity(most)) { leaveCosts.Add(most); if (!(most > 0)) view.LeaveNow++; }
             }
             leaveCosts.Sort(); happiness.Sort();
             view.LeaveBound = leaveCosts.Count;

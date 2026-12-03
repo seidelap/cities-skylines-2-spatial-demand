@@ -68,11 +68,13 @@ namespace SpatialDemand.Core
         // reluctance: it moves a household to any better-scoring home it finds. Two
         // points of wellbeing is a figure of the mod's own.
         public double StayBonus = 20;
-        // Leaving the city is always open to a household, and the game has it leave
-        // when it is unhappy: the chance starts near this happiness and below it a
-        // household is gone within about a day. No household bids a rent that would
-        // take its own happiness under it.
-        public double LeaveHappiness = 30;
+        // Leaving the city is always open to a household. The world outside is taken
+        // to offer this happiness: the level at which the game's own demand for homes
+        // counts the city as neither drawing people in nor putting them off. No
+        // household bids a rent that would leave it less happy than that; one that
+        // has a home here gives up a little more first, by its reluctance to move.
+        // (The game itself only has a household leave when it is unhappy, near 30.)
+        public double OutsideHappiness = 45;
 
         // The game's wellbeing for what a home's cost leaves each person, as the game
         // holds it; none either way for a household with no income, as in the game.
@@ -85,15 +87,21 @@ namespace SpatialDemand.Core
 
         public double Total(HomeSeeker seeker, double score, double cost) => score + Weight * Consumption(seeker, cost);
 
+        // The happiness below which a household would rather be outside the city. The
+        // stay bonus is in points of the home score; ten of those are a point of
+        // wellbeing and two of those a point of happiness.
+        public double LeaveHappiness(HomeSeeker seeker) =>
+            OutsideHappiness - (double.IsNegativeInfinity(seeker.CurrentScore) ? 0 : StayBonus / (2 * Weight));
+
         // The most a home may cost a household in a day, rent and bills together,
         // before it would rather leave the city. The game's happiness is half health
         // and half wellbeing, so each point of wellbeing lost to a dearer home takes
         // half a point of happiness. Infinite where even paying all its income would
-        // not make it unhappy enough to leave, or its happiness is not known.
+        // not bring it that low, or its happiness is not known.
         public double LeaveCost(HomeSeeker seeker)
         {
             if (!seeker.Happiness.HasValue || !(seeker.Income > 0)) return double.PositiveInfinity;
-            double least = Consumption(seeker, seeker.CurrentCost) - 2 * (seeker.Happiness.Value - LeaveHappiness);
+            double least = Consumption(seeker, seeker.CurrentCost) - 2 * (seeker.Happiness.Value - LeaveHappiness(seeker));
             if (Consumption(seeker, seeker.Income) >= least) return double.PositiveInfinity;
             if (Consumption(seeker, 0) < least) return 0;
             double lo = 0, hi = seeker.Income;

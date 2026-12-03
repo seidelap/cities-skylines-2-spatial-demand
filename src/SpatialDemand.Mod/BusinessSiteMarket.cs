@@ -209,7 +209,7 @@ namespace SpatialDemand.Mod
 
         // The highest rent at which some seeking company would take premises of this kind
         // at this position and do better than its kind does now. Null if none would.
-        public double? FillPrice(View view, BusinessBook.Place place, BuildingPropertyData property, Entity exclude, out int bidders)
+        public double? FillPrice(View view, BusinessBook.Place place, BuildingPropertyData property, Entity exclude, out int bidders, bool withEntrants = true)
         {
             place.Rent = 0;
             var bids = new List<(double, double)>();
@@ -229,7 +229,7 @@ namespace SpatialDemand.Mod
             // city already has, whether or not one is seeking now. Without this nothing
             // would be built for a type the game has no citywide demand for, and entry
             // would have no premise to fill.
-            if ((Mod.Settings?.CompanyEntry ?? CapabilityMode.Off) == CapabilityMode.Apply)
+            if (withEntrants && (Mod.Settings?.CompanyEntry ?? CapabilityMode.Off) == CapabilityMode.Apply)
                 foreach (var entrant in Entrants(view))
                 {
                     if (!Allows(property, entrant) || !TryQuote(view, entrant, place, out var q)) continue;

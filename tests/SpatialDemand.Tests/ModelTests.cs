@@ -121,7 +121,7 @@ internal static class ModelTests
         // No wellbeing from spare income: a household offers all the game lets it pay.
         var plain = new HomeValuation { StayBonus = 0 };
         // Wellbeing from -40 with nothing to spare to +40 at 800 a person, a point for every 10.
-        var felt = new HomeValuation { Wellbeing = spare => spare / 10 - 40, StayBonus = 0 };
+        var felt = new HomeValuation { Wellbeing = spare => spare / 10 - 40, StayBonus = 0, OutsideHappiness = 30 };
         test("households take the best home they can afford", () =>
         {
             var seekers = new[] { S(100), S(100) };
@@ -168,11 +168,11 @@ internal static class ModelTests
             Assert.True(plain.Bid(new HomeSeeker { Income = 9000, NeedsSupport = true }, 5, 0, null, 5000) == null);
             Near(700, plain.Bid(new HomeSeeker { Income = 9000 }, 5, 0, null, 700)!.Value);
         });
-        test("no household bids a rent that would make it unhappy enough to leave the city", () =>
+        test("no household bids a rent that would leave it less happy than it would be outside the city", () =>
         {
             // With no home and 1,000 a day it has the game's highest wellbeing from spare income, 40.
-            // Ten points of happiness above where the game has it leave are twenty points of that
-            // wellbeing: it keeps 600 a day, so a home may cost it 400.
+            // Ten points of happiness above what the world outside offers (30 here) are twenty points
+            // of that wellbeing: it keeps 600 a day, so a home may cost it 400.
             var nearLeaving = new HomeSeeker { Income = 1000, Happiness = 40 };
             Near(400, felt.LeaveCost(nearLeaving), 1e-6);
             Near(400, felt.Bid(nearLeaving, 5, 0, null, 5000)!.Value, 1e-6);
@@ -180,12 +180,19 @@ internal static class ModelTests
             // A happy household would stay even paying all it earns, so only its income limits it.
             Assert.True(double.IsPositiveInfinity(felt.LeaveCost(new HomeSeeker { Income = 1000, Happiness = 80 })));
             Near(999.99, felt.Bid(new HomeSeeker { Income = 1000, Happiness = 80 }, 5, 0, null, 5000)!.Value, 1e-6);
-            // One already unhappy enough to leave bids for nothing, and one whose happiness is not known is not limited.
+            // One already less happy than outside bids for nothing, and one whose happiness is not known is not limited.
             Assert.True(felt.Bid(new HomeSeeker { Income = 1000, Happiness = 25 }, 5, 0, null, 5000) == null);
             Assert.True(double.IsPositiveInfinity(felt.LeaveCost(new HomeSeeker { Income = 1000 })));
             // A tenant paying 500 has wellbeing 10 from what is left; five points of happiness to
             // spare are ten of wellbeing, which a cost of 600 would use up.
             Near(600, felt.LeaveCost(new HomeSeeker { Income = 1000, Happiness = 35, CurrentScore = 0, CurrentCost = 500 }), 1e-6);
+            // A household with a home is reluctant to move: a stay bonus of 20 score points is one
+            // point of happiness, so it gives up two more points of wellbeing before leaving.
+            var reluctant = new HomeValuation { Wellbeing = spare => spare / 10 - 40, StayBonus = 20, OutsideHappiness = 30 };
+            Near(620, reluctant.LeaveCost(new HomeSeeker { Income = 1000, Happiness = 35, CurrentScore = 0, CurrentCost = 500 }), 1e-6);
+            Near(29, reluctant.LeaveHappiness(new HomeSeeker { CurrentScore = 0 }));
+            // One with no home here has nothing to be reluctant about.
+            Near(400, reluctant.LeaveCost(new HomeSeeker { Income = 1000, Happiness = 40 }), 1e-6);
         });
         test("a household with no home compares against the typical resident's home", () =>
         {
