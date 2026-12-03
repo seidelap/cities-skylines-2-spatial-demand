@@ -609,6 +609,40 @@ run, everything on Apply, about three quarters of a game day.
 - **Not checked:** rents settling with a sensible number of homes free; the long
   fall of industry's rent.
 
+## Version 0.15.0 — what the mod remembers saved with the city
+
+3 December. All five capabilities on Apply, local wages on Observe, 16 land value
+checks a day. Loaded, run a quarter day, left, reloaded the autosave, run a quarter
+day, then loaded the next autosave with the mod removed.
+
+- **Settings** show the two tabs, Main and Advanced.
+- **Construction after a load** no longer lets everything through. Nothing was
+  proposed in the first minutes; then one lot of 9 homes was approved three times
+  (fill price 216 to 367 against a rent of 12).
+- **Reload read back** 665 home seekers, 25 shops' measurements, 28 workplaces'
+  premiums, 140 streets' records and 32 products' price drift (company entry had
+  no timers to save). Streets were not seen as new, premiums carried on, and trade
+  prices went on from x1.043 to x1.047.
+- **Without the mod** the save loaded and ran for about a minute with no errors.
+  The player log lists each of the six systems as "Not serializable type" and the
+  game skips its data.
+- **Construction changed across the reload, cause not known.** The lot approved
+  before saving was then refused for six minutes ("fill price none": no seeker
+  would bid), until a 6-home proposal there passed at 46. About 2,200 proposals
+  were judged, nearly all repeats. The typical home score read about -190 after
+  and -202 before. Whether the load changes what is judged, or the market moved,
+  was not tested.
+- **Homes.** Average land value on built streets held at 109 to 113; 11 to 14
+  streets stepped down and 3 to 5 up at each check; 94 to 150 households bid, on
+  3 to 5 of 17 to 19 full home streets. One favoured street of 5 homes reached
+  297, just under the cap of 300.
+- **Local wages (Observe).** About 25 of 28 workplaces drifted down; premiums
+  ranged from -20% (the floor) to +20%, averaging -16%.
+- **Businesses a quarter day after the reload:** industry revenue 91% of
+  prediction, shops 139% (105% in 0.14.3). Not investigated.
+- **Not checked:** save and reload with capabilities on Observe or Off; loading,
+  with the mod, a save made after it was removed.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
