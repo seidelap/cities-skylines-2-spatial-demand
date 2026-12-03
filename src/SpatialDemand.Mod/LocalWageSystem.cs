@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Colossal.Serialization.Entities;
 using Game;
 using Game.Agents;
 using Game.Buildings;
@@ -28,9 +29,11 @@ namespace SpatialDemand.Mod
     // the citywide wage; that limit is stated rather than hidden.
     //
     // Observe logs the premiums it would pay. Apply pays them. Release stops paying;
-    // money already paid stays paid.
-    public partial class LocalWageSystem : CapabilitySystem
+    // money already paid stays paid. The premium each workplace has reached is saved
+    // with the city, so pay does not fall back to the citywide wage after a load.
+    public partial class LocalWageSystem : CapabilitySystem, IDefaultSerializable
     {
+        private const int SaveFormat = 1;
         private EntityQuery workplaces, jobless;
         private SimulationSystem simulation = null!;
         private readonly Dictionary<Entity, double> premiums = new Dictionary<Entity, double>();
@@ -65,6 +68,31 @@ namespace SpatialDemand.Mod
         public override void Release() { premiums.Clear(); lastCheck = uint.MaxValue; }
         protected override void ForgetCity() { premiums.Clear(); lastCheck = uint.MaxValue; }
         public override void Maintain() { }
+
+        public void SetDefaults(Context context) => premiums.Clear();
+
+        public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
+        {
+            var em = EntityManager;
+            var live = premiums.Where(kv => em.Exists(kv.Key)).ToList();
+            writer.Write(SaveFormat);
+            writer.Write(live.Count);
+            foreach (var kv in live) { writer.Write(kv.Key); writer.Write(kv.Value); }
+        }
+
+        public void Deserialize<TReader>(TReader reader) where TReader : IReader
+        {
+            premiums.Clear();
+            reader.Read(out int format);
+            reader.Read(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                reader.Read(out Entity company);
+                reader.Read(out double premium);
+                if (company != Entity.Null) premiums[company] = premium;
+            }
+            Mod.Log.Info($"local-wages read {premiums.Count} workplaces' premiums from the save (format {format})");
+        }
 
         public override void Run(bool apply)
         {

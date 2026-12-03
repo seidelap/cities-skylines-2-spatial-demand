@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Colossal.Serialization.Entities;
 using Game;
 using Game.Economy;
 using Game.Prefabs;
@@ -23,9 +24,12 @@ namespace SpatialDemand.Mod
     // Observe logs the prices it would set. Apply writes them to the product's price;
     // Release restores the originals. Prices are prefab data: the game sets them once
     // when it starts and never saves them, so nothing of this reaches a save, and a
-    // changed price lasts across loads until Release restores it.
-    public partial class TradePriceSystem : CapabilitySystem
+    // changed price lasts across loads until Release restores it. How far each price has
+    // drifted is saved with the city, so prices carry on from there after a load rather
+    // than jumping back to the game's.
+    public partial class TradePriceSystem : CapabilitySystem, IDefaultSerializable
     {
+        private const int SaveFormat = 1;
         private TradeSystem trade = null!;
         private ResourceSystem resourceSystem = null!;
         private SimulationSystem simulation = null!;
@@ -49,8 +53,37 @@ namespace SpatialDemand.Mod
             balancesField = typeof(TradeSystem).GetField("m_TradeBalances", BindingFlags.Instance | BindingFlags.NonPublic);
         }
 
-        // Another city has its own trade position: its prices start from the originals.
+        // Another city has its own trade position: its prices start from the originals,
+        // unless its save says how far they had drifted.
         protected override void ForgetCity() { multiplier.Clear(); }
+
+        public void SetDefaults(Context context) => multiplier.Clear();
+
+        public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
+        {
+            writer.Write(SaveFormat);
+            // Whether these were prices in force or only what Observe had worked out:
+            // Apply does not start from Observe's figures.
+            writer.Write(applying);
+            writer.Write(multiplier.Count);
+            foreach (var kv in multiplier) { writer.Write((ulong)kv.Key); writer.Write(kv.Value); }
+        }
+
+        public void Deserialize<TReader>(TReader reader) where TReader : IReader
+        {
+            multiplier.Clear();
+            reader.Read(out int format);
+            reader.Read(out bool wasApplying);
+            reader.Read(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                reader.Read(out ulong resource);
+                reader.Read(out double value);
+                if (value > 0) multiplier[(Resource)resource] = value;
+            }
+            applying = wasApplying;
+            Mod.Log.Info($"trade-prices read {multiplier.Count} products' price drift from the save (format {format}, {(wasApplying ? "in force" : "observed only")})");
+        }
 
         public override void Release()
         {
