@@ -300,9 +300,7 @@ namespace SpatialDemand.Mod
                              $"so from {updates * perUpdate * HouseholdBehaviorSystem.GetConsumptionMultiplier(m, 0):F0} with nothing held to {updates * perUpdate * (m.x + m.y):F0} at 5000 held; " +
                              $"tourists use {economy.m_TouristConsumptionMultiplier:F2} of that");
             }
-            double income = 0, companyPay = 0, cityPay = 0, outsidePay = 0, rent = 0, bills = 0, used = 0, stock = 0, held = 0, change = 0, wellbeing = 0, floor = 0;
-            int short_ = 0;
-            double floorPerPerson = HouseholdBehaviorSystem.kUpdatesPerDay * (double)economy.m_ResourceConsumptionMultiplier.x * economy.m_ResourceConsumptionPerCitizen;
+            double income = 0, companyPay = 0, cityPay = 0, outsidePay = 0, rent = 0, bills = 0, used = 0, stock = 0, held = 0, change = 0, wellbeing = 0;
             var happinessQuery = GetEntityQuery(ComponentType.ReadOnly<CitizenHappinessParameterData>());
             bool curve = !happinessQuery.IsEmptyIgnoreFilter;
             var happiness = curve ? happinessQuery.GetSingleton<CitizenHappinessParameterData>() : default;
@@ -344,8 +342,6 @@ namespace SpatialDemand.Mod
                     used += data.m_ConsumptionPerDay; stock += data.m_Resources;
                     double spare = Math.Max(0, earns - owes) / Math.Max(1, members.Length);
                     if (curve && earns > 0) wellbeing += Math.Min(40, Math.Max(-40, CitizenHappinessSystem.GetConsumptionHappiness((float)spare, in happiness)));
-                    floor += floorPerPerson * members.Length;
-                    if (earns - owes < floorPerPerson * members.Length) short_++;
                     int wealth = EconomyUtils.GetHouseholdTotalWealth(em.GetComponentData<Household>(household), em.GetBuffer<Game.Economy.Resources>(household, true));
                     held += wealth; wealths.Add(wealth); now[household] = wealth;
                     if (wealth >= 5000) rich++;
@@ -361,7 +357,6 @@ namespace SpatialDemand.Mod
                          $"(wages before tax from company jobs {companyPay:F0}, city jobs {cityPay:F0}, jobs outside {outsidePay:F0}); " +
                          $"rent {rent:F0}, home bills {bills:F0}; income left after those {income - rent - bills:F0}, {(residents > 0 ? (income - rent - bills) / residents : 0):F0} a resident; " +
                          $"goods used by the game's own count {used:F0} (stock of goods held {stock:F0}), shops took {sales.CityTakingsPerDay():F0}; " +
-                         $"the least the game has them use {floor:F0}, and {short_} households are left less than that after rent and bills; " +
                          $"average wellbeing from spare income {(count > 0 ? wellbeing / count : 0):+0.0;-0.0;0.0} on the game's scale of -40 to 40; " +
                          $"money and goods held {held:F0} in all, middle household {wealths[wealths.Count / 2]}, " +
                          $"{rich} of {count} at or above 5000, where the game stops raising consumption with wealth" +
@@ -550,61 +545,38 @@ namespace SpatialDemand.Mod
 
         // The move-in projection's pick of which free homes get taken, against where
         // households then moved in.
-        // The spare income per person a day at which the game's wellbeing from it is
-        // neither good nor bad.
-        private static double NeutralSpare(HomeValuation valuation)
-        {
-            double lo = 0, hi = 20000;
-            for (int i = 0; i < 40; i++)
-            {
-                double mid = 0.5 * (lo + hi);
-                if (valuation.Wellbeing(mid) < 0) lo = mid; else hi = mid;
-            }
-            return hi;
-        }
-
-        // The offers with another minimum held back for each person, for reading only:
-        // what seekers would pay for the typical home, and for one more home like each
-        // of the occupied buildings, beside the rent paid there. Nothing is changed.
-        private void OffersWithMinimum(HousingProjection.View view, string name, double minimum)
+        // How the offers for one more home spread, beside the rent paid: for each of up
+        // to 60 occupied buildings, every recent seeker's offer for a home like it. The
+        // land value rule uses the highest; this shows how far that is from the rest.
+        private void OfferSpread(HousingProjection.View view)
         {
             var em = EntityManager;
-            double floor = view.Valuation.FloorPerPerson;
-            view.Valuation.FloorPerPerson = minimum;
-            try
+            var highest = new List<double>(); var middles = new List<double>(); var rents = new List<double>();
+            var counts = new List<double>(); var above = new List<double>();
+            int looked = 0, none = 0;
+            using (var all = households.ToEntityArray(Allocator.Temp))
             {
-                var offers = housing.OffersForTypical(view);
-                var prices = new List<double>();
-                var rents = new List<double>();
-                var ratios = new List<double>();
-                int looked = 0, above = 0, none = 0;
-                using (var all = households.ToEntityArray(Allocator.Temp))
+                var seen = new HashSet<Entity>();
+                foreach (var household in all)
                 {
-                    var seen = new HashSet<Entity>();
-                    foreach (var household in all)
-                    {
-                        if (looked >= 60) break;
-                        var renter = em.GetComponentData<PropertyRenter>(household);
-                        var home = renter.m_Property;
-                        if (home == Entity.Null || !em.HasComponent<ResidentialProperty>(home) || !em.HasComponent<Building>(home) || !seen.Add(home)) continue;
-                        looked++;
-                        var price = housing.OneMoreFillPrice(view, home);
-                        if (!price.HasValue) { none++; continue; }
-                        prices.Add(price.Value); rents.Add(renter.m_Rent);
-                        if (renter.m_Rent > 0) ratios.Add(price.Value / renter.m_Rent);
-                        if (price.Value > renter.m_Rent) above++;
-                    }
+                    if (looked >= 60) break;
+                    var renter = em.GetComponentData<PropertyRenter>(household);
+                    var home = renter.m_Property;
+                    if (home == Entity.Null || !em.HasComponent<ResidentialProperty>(home) || !em.HasComponent<Building>(home) || !seen.Add(home)) continue;
+                    looked++;
+                    var offers = housing.OneMoreOffers(view, home);
+                    if (offers.Count == 0) { none++; continue; }
+                    highest.Add(offers[0]); middles.Add(offers[offers.Count / 2]); rents.Add(renter.m_Rent);
+                    counts.Add(offers.Count); above.Add(offers.Count(o => o > renter.m_Rent));
                 }
-                prices.Sort(); rents.Sort(); ratios.Sort();
-                var incomes = view.Seekers.Where(s => !s.NeedsSupport).Select(s => s.Income).OrderBy(v => v).ToList();
-                Mod.Log.Info($"prediction-check home offers, {name} ({minimum:F0} a person; for reading only), middle seeker income {(incomes.Count > 0 ? incomes[incomes.Count / 2] : 0):F0}: " +
-                             (offers.Count > 0 ? $"{offers.Count} seekers would pay for the typical home, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything for the typical home") +
-                             $"; for one more home like each of {looked} occupied buildings: " +
-                             (prices.Count > 0 ? $"an offer for {prices.Count}, middle rent offered {prices[prices.Count / 2]:F0} against {rents[rents.Count / 2]:F0} paid there, {above} above the rent paid" +
-                                                 (ratios.Count > 0 ? $", middle offer {ratios[ratios.Count / 2]:F2} times the rent" : "") : "no offer for any") +
-                             $", {none} with no offer");
             }
-            finally { view.Valuation.FloorPerPerson = floor; }
+            static double Mid(List<double> v) { v.Sort(); return v.Count > 0 ? v[v.Count / 2] : 0; }
+            var incomes = view.Seekers.Where(s => !s.NeedsSupport).Select(s => s.Income).OrderBy(v => v).ToList();
+            var scores = view.ResidentScores;
+            Mod.Log.Info($"prediction-check home offer spread: one more home like each of {looked} occupied buildings, {none} with no offer; in the middle building " +
+                         $"{Mid(counts):F0} seekers offer and {Mid(above):F0} of them offer more than the rent paid; rent paid {Mid(rents):F0}, highest offer {Mid(highest):F0}, middle offer {Mid(middles):F0}; " +
+                         $"seekers' incomes from {(incomes.Count > 0 ? incomes[0] : 0):F0} to {(incomes.Count > 0 ? incomes[incomes.Count - 1] : 0):F0}, middle {(incomes.Count > 0 ? incomes[incomes.Count / 2] : 0):F0}; " +
+                         (scores.Count > 0 ? $"residents' homes score from {scores[scores.Count / 10]:F0} (a tenth are below) to {scores[scores.Count - 1 - scores.Count / 10]:F0} (a tenth are above), middle {scores[scores.Count / 2]:F0}" : "no resident's home scored"));
         }
 
         private void Homes(uint frame, EconomyParameterData economy)
@@ -652,11 +624,8 @@ namespace SpatialDemand.Mod
                              (view.Typical.HasValue
                                  ? $"the typical home among {view.Residents} residents looked at scores {view.Typical.Value.Score:F0} and costs {view.Typical.Value.Cost:F0} a day with its bills; for one like it, " +
                                    (offers.Count > 0 ? $"{offers.Count} seekers would pay, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything")
-                                 : "no resident's home to compare with") +
-                             $"; no offer leaves less than {view.Valuation.FloorPerPerson:F0} a person");
-                // Other minimums that might replace it, read only.
-                OffersWithMinimum(view, "no minimum", 0);
-                OffersWithMinimum(view, "keeping the spare income at which the game's consumption wellbeing is zero", NeutralSpare(view.Valuation));
+                                 : "no resident's home to compare with"));
+                OfferSpread(view);
             }
             if (view.Seekers.Count == 0 || view.Options.Count == 0) return;
             var taken = HomeMarket.Project(view.Seekers, view.Options, view.Score);

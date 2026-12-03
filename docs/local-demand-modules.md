@@ -308,11 +308,10 @@ a valuation of a home built from the game's own two measures.
     against that home at what it costs.
   - A household left with none compares against the average resident's home at the
     average cost, as that would be for a household of its own income and size.
-  - No offer leaves a household less than the least the game has it consume: 256
-    times the consumption rate at its lowest, per person per day. **This is broken
-    with the game's live settings:** the least is 2,560 a person, about twice income,
-    so nobody offers anything. What replaces it is not yet decided. See
-    [in-game checks](in-game-checks.md).
+  - No offer is more than income leaves after the home's bills. 0.13.0 also held
+    back the least the game has a household consume; with the game's live settings
+    that is 2,560 a person, about twice income, so nobody offered anything, and
+    0.13.1 removed it. See [in-game checks](in-game-checks.md).
   - It offers only for a home the game's own score ranks above what it gets
     otherwise. A household the game supports offers nothing.
 - **Where it is used.** For the rent one more home on a full street would fetch, and
@@ -330,9 +329,10 @@ a valuation of a home built from the game's own two measures.
   what incomes allow. More homes end that.
 - **Prediction check.** The household census no longer uses a spending estimate. It
   reports income left after rent and bills, the game's own count of goods used, and
-  the average wellbeing from spare income. A new line reports what recent seekers
-  would offer for a home like the average resident's. The game's live economy
-  settings are logged once per city.
+  the average wellbeing from spare income. New lines report what recent seekers
+  would offer for a home like the average resident's, and how the offers for one
+  more home spread beside the rent paid. The game's live economy settings are
+  logged once per city.
 
 ## Downstream effects of each thing the mod writes
 

@@ -38,6 +38,8 @@ namespace SpatialDemand.Mod
             // The average resident's home: the game's score of it and what it costs a day.
             public HomeDeal? Typical;
             public int Residents;
+            // The scores of the residents' homes looked at, lowest first.
+            public readonly List<double> ResidentScores = new List<double>();
             public HomeOutcome[]? Outcomes;
             public double?[]? References;
             // Scores of the standing options, per household, computed once; the last
@@ -123,13 +125,7 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             costs.Refresh(simulation.frameIndex);
             var view = new View { Economy = economy };
-            view.Valuation = new HomeValuation
-            {
-                Wellbeing = adapter.ConsumptionWellbeing,
-                // The game runs a household's goods down this many times a day, by at
-                // least this much for each person.
-                FloorPerPerson = HouseholdBehaviorSystem.kUpdatesPerDay * (double)economy.m_ResourceConsumptionMultiplier.x * economy.m_ResourceConsumptionPerCitizen,
-            };
+            view.Valuation = new HomeValuation { Wellbeing = adapter.ConsumptionWellbeing };
             var bills = new Dictionary<Entity, double>();
             double BillsAt(Entity home)
             {
@@ -212,11 +208,13 @@ namespace SpatialDemand.Mod
                     }
                     if (!qualities.TryGetValue(home, out var q))
                         qualities[home] = q = adapter.Quality(home, em.GetComponentData<PrefabRef>(home).m_Prefab, em.GetComponentData<Building>(home));
-                    scoreSum += HomeScoreAdapter.Score(q, members.Length, children, happy / members.Length);
+                    double score = HomeScoreAdapter.Score(q, members.Length, children, happy / members.Length);
+                    scoreSum += score; view.ResidentScores.Add(score);
                     costSum += renting.m_Rent + BillsAt(home);
                     n++;
                 }
                 view.Residents = n;
+                view.ResidentScores.Sort();
                 if (n > 0) view.Typical = new HomeDeal { Score = scoreSum / n, Cost = costSum / n };
             }
             return view;
@@ -259,12 +257,20 @@ namespace SpatialDemand.Mod
         // The highest rent one more home like an existing building would fetch.
         public double? OneMoreFillPrice(View view, Entity like)
         {
+            var offers = OneMoreOffers(view, like);
+            return offers.Count > 0 ? offers[0] : (double?)null;
+        }
+
+        // What each recent seeker would offer for one more home like an existing
+        // building, highest first.
+        public List<double> OneMoreOffers(View view, Entity like)
+        {
             var em = EntityManager;
-            if (view.Seekers.Count == 0 || !em.HasComponent<PrefabRef>(like)) return null;
+            if (view.Seekers.Count == 0 || !em.HasComponent<PrefabRef>(like)) return new List<double>();
             view.Outcomes ??= HomeMarket.Settle(view.Seekers, view.Options, view.Score);
             view.References ??= HomeMarket.References(view.Seekers, view.Outcomes, view.Valuation, view.Typical);
             var quality = adapter.Quality(like, em.GetComponentData<PrefabRef>(like).m_Prefab, em.GetComponentData<Building>(like));
-            return HomeMarket.OneMorePrice(view.Seekers, view.Outcomes, view.References,
+            return HomeMarket.Offers(view.Seekers, view.Outcomes, view.References,
                 h => HomeScoreAdapter.Score(quality, view.Households[h].Size, view.Households[h].Children, view.Households[h].Happiness),
                 costs.HomeBills(like, em.GetComponentData<PrefabRef>(like).m_Prefab, view.Economy), view.Valuation, Math.Max(1, view.MaxRent));
         }

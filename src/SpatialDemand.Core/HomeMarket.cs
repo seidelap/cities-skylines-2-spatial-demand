@@ -54,9 +54,6 @@ namespace SpatialDemand.Core
         public double Weight = 10;
         // The game holds this wellbeing between these.
         public double Least = -40, Most = 40;
-        // The least the game has one person consume in a day. No rent is offered that
-        // leaves a household less than this.
-        public double FloorPerPerson;
 
         public double Total(HomeSeeker seeker, double score, double cost)
         {
@@ -66,9 +63,9 @@ namespace SpatialDemand.Core
         }
 
         // The most rent a household can pay for a home with these bills: the game lets
-        // it rent anything below its income; here it must also keep what it consumes.
+        // it rent anything below its income; here the home's bills come out of that too.
         public double Ceiling(HomeSeeker seeker, double bills) =>
-            Math.Min(seeker.Income - 0.01, seeker.Income - Math.Max(0, bills) - FloorPerPerson * Math.Max(1, seeker.Size));
+            Math.Min(seeker.Income - 0.01, seeker.Income - Math.Max(0, bills));
 
         // The most rent a household would offer for a home: the rent at which the home
         // stops being better than what it gets otherwise (reference, a total as above).
@@ -159,21 +156,30 @@ namespace SpatialDemand.Core
             return result;
         }
 
-        // The rent one more home would fetch: the most any household would offer for
-        // it, among those the game's score would send there. Knock-on moves are
-        // ignored, which is fair for a single home.
-        public static double? OneMorePrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
+        // What each household would offer for one more home, highest first, among those
+        // the game's score would send there. Knock-on moves are ignored, which is fair
+        // for a single home.
+        public static List<double> Offers(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
             IReadOnlyList<double?> references, Func<int, double> scoreOfUnit, double unitBills, HomeValuation valuation, double maxRent)
         {
-            double? best = null;
+            var offers = new List<double>();
             for (int h = 0; h < seekers.Count; h++)
             {
                 double s = scoreOfUnit(h);
                 if (!(s > outcomes[h].Score)) continue;
                 var bid = valuation.Bid(seekers[h], s, unitBills, references[h], maxRent);
-                if (bid.HasValue && (best == null || bid > best)) best = bid;
+                if (bid.HasValue) offers.Add(bid.Value);
             }
-            return best;
+            offers.Sort((a, b) => b.CompareTo(a));
+            return offers;
+        }
+
+        // The rent one more home would fetch: the most any household would offer for it.
+        public static double? OneMorePrice(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
+            IReadOnlyList<double?> references, Func<int, double> scoreOfUnit, double unitBills, HomeValuation valuation, double maxRent)
+        {
+            var offers = Offers(seekers, outcomes, references, scoreOfUnit, unitBills, valuation, maxRent);
+            return offers.Count > 0 ? offers[0] : (double?)null;
         }
 
         // The highest rent per home at which every home in the proposal would be taken

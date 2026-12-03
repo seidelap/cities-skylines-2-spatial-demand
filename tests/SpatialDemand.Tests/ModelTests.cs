@@ -118,7 +118,7 @@ internal static class ModelTests
 
         // Homes
         HomeSeeker S(double income, double current = double.NegativeInfinity) => new HomeSeeker { Income = income, CurrentScore = current };
-        // No wellbeing from spare income and no floor: a household offers all the game lets it pay.
+        // No wellbeing from spare income: a household offers all the game lets it pay.
         var plain = new HomeValuation();
         // Wellbeing from -40 with nothing to spare to +40 at 800 a person, a point for every 10.
         var felt = new HomeValuation { Wellbeing = spare => spare / 10 - 40 };
@@ -161,13 +161,12 @@ internal static class ModelTests
             var rich = new HomeSeeker { Income = 3000, CurrentScore = 0, CurrentCost = 200 };
             Near(2300, felt.Bid(rich, 100, 0, felt.Total(rich, 0, 200), 5000)!.Value, 1e-6);
         });
-        test("no offer leaves a household less than the game has it consume", () =>
+        test("no offer is more than income leaves after the home's bills, and a supported household offers nothing", () =>
         {
-            var floor = new HomeValuation { FloorPerPerson = 250 };
-            Near(400, floor.Bid(new HomeSeeker { Income = 1000, Size = 2 }, 5, 100, null, 5000)!.Value);
-            Assert.True(floor.Bid(new HomeSeeker { Income = 500, Size = 2 }, 5, 100, null, 5000) == null);
-            Assert.True(floor.Bid(new HomeSeeker { Income = 9000, NeedsSupport = true }, 5, 0, null, 5000) == null);
-            Near(700, floor.Bid(new HomeSeeker { Income = 9000 }, 5, 0, null, 700)!.Value);
+            Near(900, plain.Bid(new HomeSeeker { Income = 1000, Size = 2 }, 5, 100, null, 5000)!.Value);
+            Assert.True(plain.Bid(new HomeSeeker { Income = 80, Size = 2 }, 5, 100, null, 5000) == null);
+            Assert.True(plain.Bid(new HomeSeeker { Income = 9000, NeedsSupport = true }, 5, 0, null, 5000) == null);
+            Near(700, plain.Bid(new HomeSeeker { Income = 9000 }, 5, 0, null, 700)!.Value);
         });
         test("a household with no home compares against the typical resident's home", () =>
         {
@@ -236,6 +235,9 @@ internal static class ModelTests
             var price = HomeMarket.OneMorePrice(seekers, outcomes, references, h => 5, 0, plain, 1000);
             Near(199.99, price!.Value, 1e-6);
             Assert.True(HomeMarket.OneMorePrice(seekers, outcomes, references, h => -1, 0, plain, 1000) == null);
+            // Every offer, highest first: both prefer a home scoring 20.
+            var offers = HomeMarket.Offers(seekers, outcomes, references, h => 20, 0, plain, 1000);
+            Assert.Equal(2, offers.Count); Near(299.99, offers[0], 1e-6); Near(199.99, offers[1], 1e-6);
         });
 
         // Market land value
