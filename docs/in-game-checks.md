@@ -657,8 +657,12 @@ bars respected, local wages and both diagnostics off.
 - **How the large city was loaded.** The game keeps its benchmark city as a save in
   `Cities2_Data\Content\Game\Benchmark` and hides it from the load list. Started
   with `--startGame=9b18906ee9ca2ef3073e3cb3eb44114d` it loads as an ordinary game,
-  and the launcher passes the option on. Nothing was downloaded. The city has 4,125
-  road segments, 1,131 of them with buildings.
+  and the launcher passes the option on. Nothing was downloaded. The city, Lornoston,
+  has 106,139 people and 4,125 road segments, 1,131 of them with buildings. It uses
+  content from Bridges & Ports and the San Francisco Set, which this installation
+  does not have: loaded from the load list the game warns that missing content shows
+  as grey boxes and can make the simulation behave erratically. Started with the
+  option there is no warning, only "Unknown prefab ID" lines in the game's log.
 - **Small city:** no errors in five minutes. The mod's work took 0.8% of the time,
   more than half of it the prediction check. With 735 seekers recorded, each one
   looked at stood for 2.5.
@@ -690,6 +694,22 @@ bars respected, local wages and both diagnostics off.
   business passes at 0.6 to 1.6% each, more as premises come free. Most
   of that is still waiting: whichever system reads first in a frame waits for the
   game's jobs, so the sales meter's share rose as the others' fell.
+
+- **Switching market land value off and on in the running game.** Off: the log
+  says the segments and lot-ranking weights were handed back to the game. On again
+  two and a half minutes later: "first sight of this city", 4,125 segments keeping
+  the game's values, average 40.68 against 39.34 at the start, so nothing of the
+  earlier values was stamped back. The weights were restored and set again from
+  the game's own (-0.50).
+- **Save and reload on the large city.** The autosave made after that was loaded
+  from the load list. Read back: 24,886 home seekers, 756 shops' measurements, 4,125
+  streets' records, 32 products' price drift. Market land value carried on from its
+  records with no first-sight line.
+- **Two things about the game found on the way.** Started with
+  `--continuelastsave`, as the launcher's Resume does, the game stops at the main
+  menu when the last save is this one. And a setting changed in the options screen
+  and changed back was written to the settings file after the first change only,
+  when the game was then closed by force.
 
 ## For every capability that is added
 
