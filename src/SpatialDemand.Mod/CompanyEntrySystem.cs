@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Colossal.Serialization.Entities;
 using Game;
 using Game.Agents;
 using Game.Buildings;
@@ -23,8 +24,11 @@ namespace SpatialDemand.Mod
     // beside the game's citywide demand for that product. Apply creates that company
     // the way the game's own spawner does and submits a rent request for the site;
     // Maintain checks the receipt and hands a refused company to the game's search.
-    public partial class CompanyEntrySystem : CapabilitySystem
+    // How long each premises has stood empty, when each was last called for, the day's
+    // entries and the receipts still awaited are saved with the city.
+    public partial class CompanyEntrySystem : CapabilitySystem, IDefaultSerializable
     {
+        private const int SaveFormat = 1;
         private struct Pending { public Entity Site; public uint Frame; }
 
         private BusinessSiteMarket market = null!;
@@ -69,6 +73,61 @@ namespace SpatialDemand.Mod
         protected override void ForgetCity()
         {
             vacantSince.Clear(); lastCalled.Clear(); pending.Clear(); recentEntries.Clear();
+        }
+
+        public void SetDefaults(Context context) => ForgetCity();
+
+        private void WriteTimes<TWriter>(TWriter writer, Dictionary<Entity, uint> times) where TWriter : IWriter
+        {
+            var em = EntityManager;
+            var live = times.Where(kv => em.Exists(kv.Key)).ToList();
+            writer.Write(live.Count);
+            foreach (var kv in live) { writer.Write(kv.Key); writer.Write(kv.Value); }
+        }
+
+        private static void ReadTimes<TReader>(TReader reader, Dictionary<Entity, uint> times) where TReader : IReader
+        {
+            reader.Read(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                reader.Read(out Entity building);
+                reader.Read(out uint frame);
+                if (building != Entity.Null) times[building] = frame;
+            }
+        }
+
+        public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
+        {
+            var em = EntityManager;
+            writer.Write(SaveFormat);
+            WriteTimes(writer, vacantSince);
+            WriteTimes(writer, lastCalled);
+            writer.Write(recentEntries.Count);
+            foreach (uint frame in recentEntries) writer.Write(frame);
+            var awaited = pending.Where(kv => em.Exists(kv.Key) && em.Exists(kv.Value.Site)).ToList();
+            writer.Write(awaited.Count);
+            foreach (var kv in awaited) { writer.Write(kv.Key); writer.Write(kv.Value.Site); writer.Write(kv.Value.Frame); }
+        }
+
+        public void Deserialize<TReader>(TReader reader) where TReader : IReader
+        {
+            ForgetCity();
+            reader.Read(out int format);
+            ReadTimes(reader, vacantSince);
+            ReadTimes(reader, lastCalled);
+            reader.Read(out int entries);
+            for (int i = 0; i < entries; i++) { reader.Read(out uint frame); recentEntries.Enqueue(frame); }
+            reader.Read(out int awaited);
+            for (int i = 0; i < awaited; i++)
+            {
+                reader.Read(out Entity company);
+                reader.Read(out Entity site);
+                reader.Read(out uint frame);
+                if (company != Entity.Null) pending[company] = new Pending { Site = site, Frame = frame };
+            }
+            // With the capability off nothing keeps these current, so they are not kept.
+            if (RequestedMode == CapabilityMode.Off) { ForgetCity(); return; }
+            Mod.Log.Info($"company-entry read {vacantSince.Count} empty premises' timers and {pending.Count} awaited receipts from the save (format {format})");
         }
 
         public override void Maintain()

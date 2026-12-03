@@ -81,6 +81,8 @@ namespace SpatialDemand.Mod
                 reader.Read(out double value);
                 if (value > 0) multiplier[(Resource)resource] = value;
             }
+            // With the capability off nothing keeps these current, so they are not kept.
+            if (RequestedMode == CapabilityMode.Off) { multiplier.Clear(); return; }
             applying = wasApplying;
             Mod.Log.Info($"trade-prices read {multiplier.Count} products' price drift from the save (format {format}, {(wasApplying ? "in force" : "observed only")})");
         }

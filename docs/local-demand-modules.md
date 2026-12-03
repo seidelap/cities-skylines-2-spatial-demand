@@ -416,14 +416,16 @@ how they combine.
   so far, however few. Before, with fewer than 20 recorded, every proposal was let
   through; after a load that built 21 buildings and left about 500 homes empty.
 - **What the mod remembers is saved with the city.** The record of home seekers, the
-  shop sales measurements, each workplace's wage premium and how far each trade
-  price has drifted are written into the save the way the game writes its own
+  shop sales measurements, each workplace's wage premium, how far each trade price
+  has drifted, each street's market value and last step, and how long each premises
+  has stood empty are written into the save the way the game writes its own
   systems' state, and read back on load. Before, a loaded city had to wait a game
   day for the seeker record and a quarter day for sales, premiums restarted from
-  nothing and trade prices from the game's. A save made with the mod still loads
-  without it: the game skips the data of a system it does not have. Per-street
-  counters, how long premises have stood empty and the diagnostics' tracking still
-  start again on a load.
+  nothing, trade prices from the game's, and in Observe every street from the
+  game's value. A capability that is Off when a city loads does not keep its part.
+  A save made with the mod still loads without it: the game skips the data of a
+  system it does not have. Only the diagnostics' tracking and the list of companies
+  being kept waiting for a site still start again on a load.
 
 ## Downstream effects of each thing the mod writes
 

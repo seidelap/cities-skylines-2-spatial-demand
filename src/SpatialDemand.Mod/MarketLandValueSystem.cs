@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Colossal.Serialization.Entities;
 using Game;
 using Game.Buildings;
 using Game.Citizens;
@@ -33,9 +34,11 @@ namespace SpatialDemand.Mod
     // writes them to the game, takes those segments out of the game's land value update
     // (by giving its segment update a query that skips them), and switches the lot
     // ranking weights so contested streets rank first. Release hands the segments and the
-    // weights back to the game.
-    public partial class MarketLandValueSystem : CapabilitySystem
+    // weights back to the game. The record of each street (its value, how it last moved)
+    // and the time of the last check are saved with the city.
+    public partial class MarketLandValueSystem : CapabilitySystem, IDefaultSerializable
     {
+        private const int SaveFormat = 1;
         private sealed class Street
         {
             public double Value;
@@ -121,6 +124,49 @@ namespace SpatialDemand.Mod
             streets.Clear();
             seeded = false;
             lastDaily = uint.MaxValue;
+        }
+
+        public void SetDefaults(Context context) => ForgetCity();
+
+        public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
+        {
+            var em = EntityManager;
+            var live = streets.Where(kv => em.Exists(kv.Key)).ToList();
+            writer.Write(SaveFormat);
+            writer.Write(seeded);
+            writer.Write(lastDaily);
+            writer.Write(live.Count);
+            foreach (var kv in live)
+            {
+                var street = kv.Value;
+                writer.Write(kv.Key);
+                writer.Write(street.Value); writer.Write(street.EmptyDays); writer.Write(street.LastStep);
+                writer.Write((int)street.Last); writer.Write(street.HasUnits); writer.Write(street.Line);
+            }
+        }
+
+        public void Deserialize<TReader>(TReader reader) where TReader : IReader
+        {
+            ForgetCity();
+            reader.Read(out int format);
+            reader.Read(out bool wasSeeded);
+            reader.Read(out uint last);
+            reader.Read(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                var street = new Street();
+                reader.Read(out Entity edge);
+                reader.Read(out street.Value); reader.Read(out street.EmptyDays); reader.Read(out street.LastStep);
+                reader.Read(out int step); reader.Read(out street.HasUnits); reader.Read(out street.Line);
+                street.Last = (LandValueStep)step;
+                if (edge != Entity.Null) streets[edge] = street;
+            }
+            // With the capability off nothing keeps these current, so they are not kept:
+            // turned on later, it sees the city for the first time.
+            if (RequestedMode == CapabilityMode.Off) { streets.Clear(); return; }
+            seeded = wasSeeded && streets.Count > 0;
+            lastDaily = last;
+            Mod.Log.Info($"market-land-value read {streets.Count} streets' records from the save (format {format})");
         }
 
         public override void Release()

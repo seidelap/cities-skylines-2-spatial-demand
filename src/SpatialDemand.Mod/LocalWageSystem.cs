@@ -76,6 +76,7 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             var live = premiums.Where(kv => em.Exists(kv.Key)).ToList();
             writer.Write(SaveFormat);
+            writer.Write(lastCheck);
             writer.Write(live.Count);
             foreach (var kv in live) { writer.Write(kv.Key); writer.Write(kv.Value); }
         }
@@ -84,6 +85,7 @@ namespace SpatialDemand.Mod
         {
             premiums.Clear();
             reader.Read(out int format);
+            reader.Read(out uint last);
             reader.Read(out int count);
             for (int i = 0; i < count; i++)
             {
@@ -91,6 +93,9 @@ namespace SpatialDemand.Mod
                 reader.Read(out double premium);
                 if (company != Entity.Null) premiums[company] = premium;
             }
+            // With the capability off nothing keeps these current, so they are not kept.
+            if (RequestedMode == CapabilityMode.Off) { premiums.Clear(); return; }
+            lastCheck = last;
             Mod.Log.Info($"local-wages read {premiums.Count} workplaces' premiums from the save (format {format})");
         }
 
