@@ -494,6 +494,49 @@ day (16 land value checks). The city still has no free home and nothing to build
 - **Not checked:** the preference against moving on its own; a city with free homes
   or land to build on; how far a favoured street climbs before its bids stop.
 
+## Version 0.14.1 — land zoned for homes, and leaving the city as a limit on bids
+
+Results, 3 December 2026, game 1.7.0f1, the same city with residential land zoned by
+hand, everything on Apply. Two runs; the first was spoiled part-way.
+
+- **Build:** 0 warnings and 0 errors; 104 of 104 core tests passed.
+- **Leaving the city.** About 170 of the seekers that can bid would leave before
+  paying all their income allows. For the middle one of those a home may cost 1,500
+  to 1,800 a day, rent and bills together; a typical home costs about 310. So the
+  limit is real but far above rents now. Middle happiness of seekers was 49.
+- **Construction answers bids.** Whenever land was zoned the game proposed
+  buildings and the gate passed them on fill prices far above the floor rent
+  (2,300 to 4,400 against 25 to 300); they filled within a fraction of a day.
+- **Second run (natural disasters off, about 1.1 game days):** four blocks of
+  low-density land and one small block of medium density, then two more of low.
+  - 48 buildings built; households 194 to 288; free homes 0 to 2 throughout.
+  - 260 proposals were rejected as ones that would not fill, mostly in the first
+    minutes after loading, when few seekers had been recorded yet.
+  - Seekers left with no home fell from 124 to 77 a day. The city is still short.
+  - 125 to 170 households bid at each check, on 4 to 8 of about 20 full streets.
+    Average pull +0.13 to +0.28; average land value on built streets 70.7 to 86.5.
+  - Home rent in all 18,918 to 28,796 a day; per household about 100 throughout,
+    since new homes come in at low land values.
+  - Favoured streets climb and others do not: one of 17 homes went from 94.6 to
+    126.7, one of 7 homes from 23.7 to 34.6.
+- **First run, while homes were free** (about eight checks): 14 apartment buildings
+  went up at once, households 216 to 360, free homes 219 to 353.
+  - Bidders fell from about 180 to between 19 and 74, on 2 to 5 streets.
+  - 11 to 18 streets stepped down at each check; average pull +0.03 to +0.14.
+  - The gate rejected every further proposal as one that would not fill.
+  - The move-in projection was far too fast: it had 164 of 219 free homes taken in
+    a quarter day, and 5 were.
+- **What spoiled the first run.** A forest fire, a game disaster that began in an
+  earlier session, reached the town and burned about 40 homes. Before that, zoning
+  medium density over a block with houses on it had the game condemn and demolish
+  about 12 of them: filling a block rezones all of it. The same mistake in the
+  second run was undone before the game ran on.
+- **Businesses at three quarters of a day:** shops revenue 104%, inputs 94%, other
+  costs 107%; industry revenue 99%, other costs 91%. Industry's rent rose to about
+  188,000 a day as it took on staff; not looked into.
+- **Not checked:** rents settling over days with homes free; the preference against
+  moving on its own; why the typical home's score fell as the town grew (−49 to −140).
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
