@@ -162,6 +162,13 @@ namespace SpatialDemand.Mod
 
         public override void Run(bool apply)
         {
+            // With no premises free there is nothing to call for, and no reason to
+            // wait for the game's jobs or read the company records.
+            if (market.FreePremisesNow() == 0)
+            {
+                vacantSince.Clear(); lastCalled.Clear();
+                return;
+            }
             EntityManager.CompleteAllTrackedJobs();
             var em = EntityManager;
             uint frame = simulation.frameIndex;

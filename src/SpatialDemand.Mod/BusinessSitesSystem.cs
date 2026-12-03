@@ -147,6 +147,12 @@ namespace SpatialDemand.Mod
 
         private void Pass(bool apply, bool commercial)
         {
+            // With no premises free or being built there is nobody to place, and
+            // nobody to keep waiting either: a company is only kept waiting where it
+            // was quoted for premises and none paid. This is asked first because it
+            // waits only for the jobs that write tenant lists; asking which companies
+            // are looking waits for every job that touches a search, households' too.
+            if (market.Held.Count == 0 && market.FreePremisesNow() == 0) { Summary(); return; }
             if (!market.HasSeekers && market.Held.Count == 0) { Summary(); return; }
             uint frame = simulation.frameIndex;
             // A pass has to wait for the game's jobs before it reads anything, which in
@@ -160,10 +166,6 @@ namespace SpatialDemand.Mod
             ulong looking = market.SeekersKey();
             if (idle[sector] && open == lastOpen[sector] && looking == lastLooking[sector] && unchecked(frame - lastFull[sector]) < 256) { Summary(); return; }
             idle[sector] = true; lastOpen[sector] = open; lastLooking[sector] = looking; lastFull[sector] = frame;
-            // With no premises free or being built there is nobody to place, and
-            // nobody to keep waiting either: a company is only kept waiting where it
-            // was quoted for premises and none paid.
-            if (market.Held.Count == 0 && market.FreePremisesNow() == 0) { Summary(); return; }
             EntityManager.CompleteAllTrackedJobs();
             var em = EntityManager;
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();

@@ -647,6 +647,44 @@ day, then loaded the next autosave with the mod removed.
 - **Not checked:** save and reload with capabilities on Observe or Off; loading,
   with the mod, a save made after it was removed.
 
+## Version 0.16.0 — the first large city
+
+3 December, game 1.7.0f1. First the small city again for five minutes, as in 0.15.0;
+then the benchmark city that ships with the game, about 17 minutes at full speed,
+with all five capabilities on Apply, four land value checks a day, citywide demand
+bars respected, local wages and both diagnostics off.
+
+- **How the large city was loaded.** The game keeps its benchmark city as a save in
+  `Cities2_Data\Content\Game\Benchmark` and hides it from the load list. Started
+  with `--startGame=9b18906ee9ca2ef3073e3cb3eb44114d` it loads as an ordinary game,
+  and the launcher passes the option on. Nothing was downloaded. The city has 4,125
+  road segments, 1,131 of them with buildings.
+- **Small city:** no errors in five minutes. The mod's work took 0.8% of the time,
+  more than half of it the prediction check. With 735 seekers recorded, each one
+  looked at stood for 2.5.
+- **Large city, no errors.** One line in the log now gives the time each system
+  took. Over each stretch of 16,384 frames the mod's work took 13 to 19% of the
+  time: the industrial pass of business sites about 21 ms at each update, the
+  commercial pass 7 ms and the seeker recorder 6 ms. Nearly all of that was waiting
+  for the game's jobs before reading anything, at passes with no premises free.
+  Everything else together was under 1%.
+- **Land value check on the large city: 318 ms.** 578 full home streets, 664 full
+  business streets of which 400 were looked at. 8 streets stepped up and 120 down.
+- **Home bids gather on very few streets.** 23,208 seekers were recorded in the
+  first 13 minutes, so each of the 300 looked at stood for 77. All of them bid on 8
+  of the 578 full home streets, at 10 to 113 times the rent there. Each household
+  bids for the one street worth most to it, and they agree on which. At 5% a check
+  the favoured streets will take many checks to stop being favourites, and the rest
+  get no bid meanwhile. Not changed; it is how the rule was set in 0.14.
+- **Business sites placed 20 companies in 17 minutes, all settled,** and turned 97
+  away. None was being kept waiting at the end: with no premises free a company has
+  no quote and is left to the game.
+- **Not exercised in this city:** construction (the game proposed no building in 17
+  minutes) and company entry (at most one free premises).
+- **Then, in the same session,** passes were made to skip the wait where nothing has
+  changed or no premises are free, and the seeker recorder to read one update in
+  four where the wait is long. See the next run for what that left.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.

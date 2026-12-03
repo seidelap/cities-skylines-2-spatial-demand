@@ -146,15 +146,16 @@ namespace SpatialDemand.Mod
             // With nothing using the record it is not kept: switched on later, a
             // capability must not judge by households that looked days ago.
             if (!Wanted) { recent.Clear(); return; }
+            // Even asking whether any household is looking means waiting for the
+            // game's jobs first. Where that wait is long, which is a large city,
+            // households also wait many updates for the game's search to reach them,
+            // so three updates in four are skipped.
+            if (skipUpdates > 0) { skipUpdates--; return; }
+            long waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             // The window is kept whether or not any household is looking right now.
             if (seekers.IsEmpty) { ForgetOld(simulation.frameIndex); return; }
-            // Reading households means waiting for the game's jobs first. Where that
-            // wait is long, which is a large city, households also wait many updates
-            // for the game's search to reach them, so three updates in four are skipped.
-            if (skipUpdates > 0) { skipUpdates--; return; }
             try
             {
-                long waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 EntityManager.CompleteAllTrackedJobs();
                 double waitedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - waitStarted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 if (waitedMs > 2) skipUpdates = 3;

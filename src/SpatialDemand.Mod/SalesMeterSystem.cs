@@ -61,7 +61,10 @@ namespace SpatialDemand.Mod
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             shops = GetEntityQuery(new EntityQueryDesc
             {
-                All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<ServiceAvailable>(), ComponentType.ReadOnly<Game.Economy.Resources>(), ComponentType.ReadOnly<PrefabRef>() },
+                // Only shops with premises: one still waiting for them sells nothing,
+                // and counting that time would make it read low for good. A company
+                // gets this component when it first rents.
+                All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<ServiceAvailable>(), ComponentType.ReadOnly<Game.Economy.Resources>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Game.Buildings.PropertyRenter>() },
                 None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
             });
         }
@@ -125,9 +128,6 @@ namespace SpatialDemand.Mod
             using var entities = shops.ToEntityArray(Allocator.Temp);
             foreach (var shop in entities)
             {
-                // A shop is watched from when it has premises: one still waiting for
-                // them sells nothing, and counting that time would read low for good.
-                if (!em.HasComponent<Game.Buildings.PropertyRenter>(shop) || em.GetComponentData<Game.Buildings.PropertyRenter>(shop).m_Property == Entity.Null) { meters.Remove(shop); continue; }
                 var prefab = em.GetComponentData<PrefabRef>(shop).m_Prefab;
                 if (!em.HasComponent<IndustrialProcessData>(prefab)) continue;
                 var output = em.GetComponentData<IndustrialProcessData>(prefab).m_Output.m_Resource;
@@ -154,7 +154,7 @@ namespace SpatialDemand.Mod
                 m.Last = frame;
             }
             if ((frame & 4095) < Every)
-                foreach (var gone in meters.Keys.Where(c => !em.Exists(c)).ToList()) meters.Remove(gone);
+                foreach (var gone in meters.Keys.Where(c => !em.Exists(c) || !em.HasComponent<Game.Buildings.PropertyRenter>(c)).ToList()) meters.Remove(gone);
         }
 
         // Units a shop sells in a game day, or null while it has not been watched long
