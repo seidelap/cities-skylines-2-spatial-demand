@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Colossal.Serialization.Entities;
 using Game;
 using Game.Agents;
 using Game.Buildings;
@@ -19,8 +20,15 @@ namespace SpatialDemand.Mod
     // before the game's home search, reads the households that search is about to
     // process, and never changes them. It records only while some capability that uses
     // it is switched on.
-    public partial class SeekerRecorder : GameSystemBase
+    //
+    // The record is saved with the city, as the game saves its own systems' state, so
+    // that a loaded city knows who looked for a home over the last day and does not
+    // have to wait a day to find out. A save made with the mod still loads without
+    // it: the game skips the data of a system it does not have.
+    public partial class SeekerRecorder : GameSystemBase, IDefaultSerializable
     {
+        private const int SaveFormat = 1;
+
         public sealed class Seeker
         {
             public Entity Household;
@@ -68,10 +76,54 @@ namespace SpatialDemand.Mod
         }
 
         // Households of the city that was loaded before mean nothing in the next one.
+        // This runs before the save is read, which then fills the record again.
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
             recent.Clear();
+        }
+
+        // A save with nothing from this system in it: a city never run with the mod.
+        public void SetDefaults(Context context) => recent.Clear();
+
+        public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
+        {
+            var em = EntityManager;
+            var all = recent.Values.ToList();
+            writer.Write(SaveFormat);
+            writer.Write(all.Count);
+            foreach (var s in all)
+            {
+                // A household that has left the city has no entity to point at.
+                writer.Write(s.Household != Entity.Null && em.Exists(s.Household) ? s.Household : Entity.Null);
+                writer.Write(s.CurrentHome != Entity.Null && em.Exists(s.CurrentHome) ? s.CurrentHome : Entity.Null);
+                writer.Write(s.Frame);
+                writer.Write(s.Income); writer.Write(s.Size); writer.Write(s.Children); writer.Write(s.Happiness);
+                writer.Write(s.CurrentRent);
+                writer.Write(s.NeedsSupport);
+            }
+        }
+
+        public void Deserialize<TReader>(TReader reader) where TReader : IReader
+        {
+            recent.Clear();
+            reader.Read(out int format);
+            reader.Read(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                var s = new Seeker();
+                reader.Read(out s.Household);
+                reader.Read(out s.CurrentHome);
+                reader.Read(out s.Frame);
+                reader.Read(out s.Income); reader.Read(out s.Size); reader.Read(out s.Children); reader.Read(out s.Happiness);
+                reader.Read(out s.CurrentRent);
+                reader.Read(out s.NeedsSupport);
+                // Households that had left share no entity, so each gets a key of its
+                // own that no real entity can have. The key is never handed to the game.
+                var key = s.Household != Entity.Null ? s.Household : new Entity { Index = i, Version = -1 };
+                recent[key] = s;
+            }
+            Mod.Log.Info($"seeker recorder read {recent.Count} home seekers from the save (format {format})");
         }
 
         protected override void OnUpdate()

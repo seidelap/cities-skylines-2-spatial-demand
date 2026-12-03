@@ -415,6 +415,13 @@ how they combine.
 - **Construction just after a load.** Proposals are judged on the seekers recorded
   so far, however few. Before, with fewer than 20 recorded, every proposal was let
   through; after a load that built 21 buildings and left about 500 homes empty.
+- **What the mod remembers is saved with the city.** The record of home seekers and
+  the shop sales measurements are written into the save the way the game writes its
+  own systems' state, and read back on load. Before, a loaded city had to wait a
+  game day for the seeker record and a quarter day for sales. A save made with the
+  mod still loads without it: the game skips the data of a system it does not have.
+  Per-street counters, wage premiums and the diagnostics' tracking still start
+  again on a load.
 
 ## Downstream effects of each thing the mod writes
 

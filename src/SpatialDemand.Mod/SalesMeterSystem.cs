@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Colossal.Serialization.Entities;
 using Game;
 using Game.Common;
 using Game.Companies;
@@ -19,8 +20,13 @@ namespace SpatialDemand.Mod
     // serve, not what was bought. Every sale takes the product out of the shop's stock
     // at once, so the falls in that stock, added up, are the units sold. It runs only
     // while quotes follow the game's accounts or the prediction check is on.
-    public partial class SalesMeterSystem : GameSystemBase
+    //
+    // What it has measured is saved with the city, as the game saves its own systems'
+    // state, so a loaded city does not wait a quarter of a day for the figures again.
+    public partial class SalesMeterSystem : GameSystemBase, IDefaultSerializable
     {
+        private const int SaveFormat = 1;
+
         private sealed class Meter
         {
             public int Stock;
@@ -60,10 +66,46 @@ namespace SpatialDemand.Mod
             });
         }
 
+        // This runs before the save is read, which then fills the meters again.
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
             meters.Clear();
+        }
+
+        public void SetDefaults(Context context) => meters.Clear();
+
+        public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
+        {
+            var em = EntityManager;
+            var live = meters.Where(kv => em.Exists(kv.Key)).ToList();
+            writer.Write(SaveFormat);
+            writer.Write(live.Count);
+            foreach (var kv in live)
+            {
+                var m = kv.Value;
+                writer.Write(kv.Key);
+                writer.Write(m.Stock); writer.Write(m.Money); writer.Write(m.Readings);
+                writer.Write(m.Since); writer.Write(m.Last);
+                writer.Write(m.Sold); writer.Write(m.MatchedUnits); writer.Write(m.Takings); writer.Write(m.FactorSum);
+            }
+        }
+
+        public void Deserialize<TReader>(TReader reader) where TReader : IReader
+        {
+            meters.Clear();
+            reader.Read(out int format);
+            reader.Read(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                var m = new Meter();
+                reader.Read(out Entity shop);
+                reader.Read(out m.Stock); reader.Read(out m.Money); reader.Read(out m.Readings);
+                reader.Read(out m.Since); reader.Read(out m.Last);
+                reader.Read(out m.Sold); reader.Read(out m.MatchedUnits); reader.Read(out m.Takings); reader.Read(out m.FactorSum);
+                if (shop != Entity.Null) meters[shop] = m;
+            }
+            Mod.Log.Info($"sales meter read {meters.Count} shops' measurements from the save (format {format})");
         }
 
         protected override void OnUpdate()
