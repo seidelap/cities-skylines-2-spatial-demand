@@ -432,7 +432,8 @@ how they combine.
 ### Built in 0.16
 
 No new capability. The whole mod was read for faults and for what a large city would
-cost it; until now it had only run on a city of about 550 households.
+cost it; until now it had only run on a city of about 550 households. It then ran
+on the game's benchmark city: see the [in-game checks](in-game-checks.md).
 
 - **Off forgets.** A capability switched to Off drops what it had worked out about
   the city: street values, wage premiums, trade price drift, how long premises have
@@ -499,6 +500,12 @@ cost it; until now it had only run on a city of about 550 households.
   once more after business sites is switched off; lot-ranking weights are set and
   restored one by one, leaving the game's other weights alone; the prediction check
   no longer stops when a company it follows is gone.
+- **Less waiting for the game's jobs.** Reading the game's data from the main thread
+  waits for its jobs to finish, and in a large city that wait was most of the mod's
+  cost. A business-sites pass is skipped while nothing has changed since one that
+  placed nobody, and before any wait where no premises are free or being built;
+  company entry likewise; the seeker recorder reads one update in four where the
+  wait is long.
 - **Timing in the log.** About every 16,384 frames one line says how long each
   system's updates took in that stretch, how many there were and the longest.
 

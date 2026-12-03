@@ -16,8 +16,9 @@ and have been run in the game (1.7.0f1) on a small city: business type by site, 
 land value, construction by fill price, site-led company entry and outside trade
 prices, with a demand display and a map view. Local wages is experimental. Everything
 is Off by default. What each version did in the game is in the
-[in-game checks](docs/in-game-checks.md); 0.16 is the first version meant to cope with
-a large city, and that is not yet shown.
+[in-game checks](docs/in-game-checks.md). 0.16 is the first version run on a large
+city (the game's benchmark city), for a quarter of an hour at a time; the mod's own
+work took about 4% of the time there. Long runs are still to do.
 
 ## The rule every capability follows
 

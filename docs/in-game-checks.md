@@ -681,9 +681,14 @@ bars respected, local wages and both diagnostics off.
   no quote and is left to the game.
 - **Not exercised in this city:** construction (the game proposed no building in 17
   minutes) and company entry (at most one free premises).
-- **Then, in the same session,** passes were made to skip the wait where nothing has
-  changed or no premises are free, and the seeker recorder to read one update in
-  four where the wait is long. See the next run for what that left.
+- **Two more builds in the same session cut the waiting.** A pass is skipped while
+  nothing has changed since one that placed nobody, and before any wait where no
+  premises are free; the seeker recorder reads one update in four where the wait is
+  long; company entry does nothing where no premises are free. The mod's work fell
+  to 7.9% and then 3.8% of the time. What is left is the sales meter and the seeker
+  recorder at about 1.2% each and the two business passes at about 0.6% each. Most
+  of that is still waiting: whichever system reads first in a frame waits for the
+  game's jobs, so the sales meter's share rose as the others' fell.
 
 ## For every capability that is added
 
