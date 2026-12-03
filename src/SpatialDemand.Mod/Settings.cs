@@ -226,7 +226,7 @@ namespace SpatialDemand.Mod
                 [Desc(nameof(Settings.TradeHalfVolume))] = "The net trade in a product, in the game's running units, at which its price has moved half the depth.",
 
                 [Label(nameof(Settings.LocalWages))] = "Local wages",
-                [Desc(nameof(Settings.LocalWages))] = "Experimental. Each workplace pays a premium on the citywide wage that rises while it has jobs it cannot fill from people living nearby, and falls while many nearby are out of work. Paid as money from company to workers. The game's job search does not look at pay, so on Apply the premium draws nobody and climbs to its highest; Observe shows where labour is short without paying anything.",
+                [Desc(nameof(Settings.LocalWages))] = "Experimental. Each workplace pays a premium on the citywide wage that rises while it has jobs it cannot fill from people living nearby, and falls while many nearby are out of work. Paid as money from company to workers. The game's job search does not look at pay, so on Apply the premium draws nobody: it runs to its highest where jobs stay open and to its lowest, a pay cut, where people nearby are out of work. Observe shows where labour is short without paying anything.",
                 [Label(nameof(Settings.WageStepPercent))] = "Step (percent)",
                 [Desc(nameof(Settings.WageStepPercent))] = "How far a workplace's premium moves at one check.",
                 [Label(nameof(Settings.WageMaxPercent))] = "Highest premium (percent)",

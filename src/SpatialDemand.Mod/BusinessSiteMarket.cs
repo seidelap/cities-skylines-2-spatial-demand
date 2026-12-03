@@ -49,9 +49,28 @@ namespace SpatialDemand.Mod
             public readonly Dictionary<Seeker, double> BestOther = new Dictionary<Seeker, double>();
             // Business types company entry could bring in, worked out once per view.
             public List<Seeker>? Entrants;
+            // Free premises in signature buildings. The mod does not place companies
+            // there, so a company one of them would suit is left to the game's search.
+            public readonly List<BuildingPropertyData> FreeSignature = new List<BuildingPropertyData>();
         }
 
-        private EntityQuery seekers, premises, templates;
+        private EntityQuery seekers, premisesFree, premisesBuilding, premisesSignature, templates, seekingIndustry, warehouses;
+        // The game's search for industrial premises looks at every company without
+        // premises, whether or not its own search is switched on; its search for shops
+        // looks only at those whose search is on. While a capability submits rent
+        // requests or keeps companies waiting, the industrial search is given a query
+        // like the shops' one, so that a company the mod has just placed, or is
+        // keeping out, is not placed a second time by the game in the same frame. The
+        // game's own company update switches a waiting company's search back on, as it
+        // does for shops.
+        private System.Reflection.FieldInfo? industryQueryField;
+        private Game.Simulation.IndustrialFindPropertySystem industrialSearch = null!;
+        private Game.Simulation.SimulationSystem simulationSystem = null!;
+        private EntityQuery originalIndustryQuery;
+        private bool industrySwapped;
+        private readonly HashSet<string> industryUsers = new HashSet<string>();
+        private uint lastWarehouseSweep;
+
         // Companies that business sites has turned away and is keeping out of the game's
         // search. Their own search is off, so the game's query no longer shows them.
         internal readonly Dictionary<Entity, Seeker> Held = new Dictionary<Entity, Seeker>();
@@ -76,9 +95,11 @@ namespace SpatialDemand.Mod
                     ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Created>(),
                 },
             });
-            premises = GetEntityQuery(new EntityQueryDesc
+            // Only buildings with premises on the market or still being built are read:
+            // a city has few of those among all its company buildings.
+            EntityQueryDesc Premises(ComponentType state) => new EntityQueryDesc
             {
-                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Transform>(), ComponentType.ReadOnly<Renter>() },
+                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Transform>(), ComponentType.ReadOnly<Renter>(), state },
                 Any = new[] { ComponentType.ReadOnly<CommercialProperty>(), ComponentType.ReadOnly<IndustrialProperty>(), ComponentType.ReadOnly<OfficeProperty>() },
                 None = new[]
                 {
@@ -86,7 +107,28 @@ namespace SpatialDemand.Mod
                     ComponentType.ReadOnly<Condemned>(), ComponentType.ReadOnly<Destroyed>(), ComponentType.ReadOnly<Signature>(),
                     ComponentType.ReadOnly<Game.Buildings.ExtractorProperty>(),
                 },
+            };
+            premisesSignature = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Renter>(), ComponentType.ReadOnly<PropertyOnMarket>(), ComponentType.ReadOnly<Signature>() },
+                Any = new[] { ComponentType.ReadOnly<CommercialProperty>(), ComponentType.ReadOnly<IndustrialProperty>(), ComponentType.ReadOnly<OfficeProperty>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Abandoned>(), ComponentType.ReadOnly<Condemned>(), ComponentType.ReadOnly<Destroyed>() },
             });
+            industrialSearch = World.GetOrCreateSystemManaged<Game.Simulation.IndustrialFindPropertySystem>();
+            simulationSystem = World.GetOrCreateSystemManaged<Game.Simulation.SimulationSystem>();
+            industryQueryField = typeof(Game.Simulation.IndustrialFindPropertySystem).GetField("m_IndustryQuery", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            // The game's own query with one more condition: the company's search is on.
+            seekingIndustry = GetEntityQuery(ComponentType.ReadWrite<Game.Companies.IndustrialCompany>(), ComponentType.ReadWrite<CompanyData>(),
+                ComponentType.ReadWrite<PropertySeeker>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<ServiceAvailable>(),
+                ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Temp>(), ComponentType.Exclude<Created>(), ComponentType.Exclude<Game.Companies.ExtractorCompany>());
+            warehouses = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Game.Companies.StorageCompany>(), ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadWrite<PropertySeeker>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Created>() },
+                Options = EntityQueryOptions.IgnoreComponentEnabledState,
+            });
+            premisesFree = GetEntityQuery(Premises(ComponentType.ReadOnly<PropertyOnMarket>()));
+            premisesBuilding = GetEntityQuery(Premises(ComponentType.ReadOnly<UnderConstruction>()));
             templates = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<ArchetypeData>(), ComponentType.ReadOnly<IndustrialProcessData>() },
@@ -97,6 +139,53 @@ namespace SpatialDemand.Mod
         }
 
         protected override void OnUpdate() { }
+
+        protected override void OnDestroy()
+        {
+            RestoreIndustrySearch();
+            base.OnDestroy();
+        }
+
+        // Called at every update by a capability that submits rent requests: wanted
+        // while it is applied or still awaits a receipt.
+        internal void SkipIdleIndustry(string user, bool wanted)
+        {
+            if (wanted) industryUsers.Add(user); else industryUsers.Remove(user);
+            if (industryUsers.Count == 0) { RestoreIndustrySearch(); return; }
+            if (!industrySwapped)
+            {
+                if (industryQueryField == null)
+                    throw new InvalidOperationException("IndustrialFindPropertySystem.m_IndustryQuery not found in this game version; the game's industrial search cannot be kept from placing companies the mod has placed");
+                originalIndustryQuery = (EntityQuery)industryQueryField.GetValue(industrialSearch);
+                industryQueryField.SetValue(industrialSearch, seekingIndustry);
+                industrySwapped = true;
+                Mod.Log.Info("the game's search for industrial premises now skips companies whose own search is off, as its search for shops does");
+            }
+            // Nothing in the game switches a warehouse company's search back on, and
+            // the mod never places or holds one: any left without premises and with
+            // its search off is switched on again, as the game's own query would have
+            // gone on looking at it.
+            uint frame = simulationSystem.frameIndex;
+            if (unchecked(frame - lastWarehouseSweep) < 256) return;
+            lastWarehouseSweep = frame;
+            var em = EntityManager;
+            using var entities = warehouses.ToEntityArray(Allocator.Temp);
+            foreach (var company in entities)
+            {
+                if (em.IsComponentEnabled<PropertySeeker>(company)) continue;
+                if (em.HasComponent<PropertyRenter>(company) && em.GetComponentData<PropertyRenter>(company).m_Property != Entity.Null) continue;
+                em.SetComponentEnabled<PropertySeeker>(company, true);
+            }
+        }
+
+        internal void RestoreIndustrySearch()
+        {
+            industryUsers.Clear();
+            if (!industrySwapped || industryQueryField == null) return;
+            industryQueryField.SetValue(industrialSearch, originalIndustryQuery);
+            industrySwapped = false;
+            Mod.Log.Info("the game's search for industrial premises handed back as it was");
+        }
 
         // The business types site-led company entry chooses from.
         public List<Seeker> Entrants(View view)
@@ -119,11 +208,12 @@ namespace SpatialDemand.Mod
         public bool HasSeekers => !seekers.IsEmpty;
 
         // Reads seekers, premises, company records and site records. Call after completing
-        // jobs. Company and site records are refreshed at most every 256 frames.
+        // jobs. Company and site records are read again every 256 frames in a small
+        // city and less often in a large one (see BusinessBook.RefreshInterval).
         public View Build(uint frame, float radius, EconomyParameterData economy)
         {
             var em = EntityManager;
-            if (unchecked(frame - book.RefreshedFrame) >= 256 || book.RefreshedFrame == 0)
+            if (unchecked(frame - book.RefreshedFrame) >= book.RefreshInterval || book.RefreshedFrame == 0)
             {
                 book.Refresh(frame);
                 siteRecords.Refresh();
@@ -141,24 +231,41 @@ namespace SpatialDemand.Mod
                         Commercial = em.HasComponent<ServiceAvailable>(company),
                     });
                 }
-            foreach (var held in new List<Entity>(Held.Keys))
+            if (Held.Count > 0)
             {
-                bool exists = em.Exists(held) && !em.HasComponent<Deleted>(held);
-                bool waiting = exists && !(em.HasComponent<PropertyRenter>(held) && em.GetComponentData<PropertyRenter>(held).m_Property != Entity.Null);
-                if (!waiting) Held.Remove(held);
-                else if (!view.Seekers.Exists(s => s.Company == held)) view.Seekers.Add(Held[held]);
+                var seeking = new HashSet<Entity>();
+                foreach (var s in view.Seekers) seeking.Add(s.Company);
+                foreach (var held in new List<Entity>(Held.Keys))
+                {
+                    bool exists = em.Exists(held) && !em.HasComponent<Deleted>(held);
+                    bool waiting = exists && !(em.HasComponent<PropertyRenter>(held) && em.GetComponentData<PropertyRenter>(held).m_Property != Entity.Null);
+                    if (!waiting) Held.Remove(held);
+                    else if (!seeking.Contains(held)) view.Seekers.Add(Held[held]);
+                }
             }
-            using (var entities = premises.ToEntityArray(Allocator.Temp))
+            using (var entities = premisesSignature.ToEntityArray(Allocator.Temp))
+                foreach (var b in entities)
+                {
+                    var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
+                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                    bool taken = false;
+                    foreach (var r in em.GetBuffer<Renter>(b, true))
+                        if (em.HasComponent<CompanyData>(r.m_Renter)) { taken = true; break; }
+                    if (!taken) view.FreeSignature.Add(em.GetComponentData<BuildingPropertyData>(prefab));
+                }
+            for (int pass = 0; pass < 2; pass++)
+            using (var entities = (pass == 0 ? premisesBuilding : premisesFree).ToEntityArray(Allocator.Temp))
                 foreach (var b in entities)
                 {
                     bool building = em.HasComponent<UnderConstruction>(b);
+                    // A building being rebuilt while on the market was read in the first pass.
+                    if (building && pass == 1) continue;
                     var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
                     if (building)
                     {
                         var next = em.GetComponentData<UnderConstruction>(b).m_NewPrefab;
                         if (next != Entity.Null) prefab = next;
                     }
-                    else if (!em.HasComponent<PropertyOnMarket>(b)) continue;
                     if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
                     bool taken = false;
                     foreach (var r in em.GetBuffer<Renter>(b, true))

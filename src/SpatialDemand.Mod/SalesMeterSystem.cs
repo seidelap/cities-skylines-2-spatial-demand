@@ -95,6 +95,7 @@ namespace SpatialDemand.Mod
         {
             meters.Clear();
             reader.Read(out int format);
+            if (!CapabilitySystem.KnownFormat("sales meter", format, SaveFormat)) return;
             reader.Read(out int count);
             for (int i = 0; i < count; i++)
             {
@@ -110,6 +111,13 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate()
         {
+            long started = Timing.Start();
+            try { Work(); }
+            finally { Timing.Stop("sales meter", started); }
+        }
+
+        private void Work()
+        {
             if (!Wanted) { if (meters.Count > 0) meters.Clear(); return; }
             var em = EntityManager;
             em.CompleteDependencyBeforeRO<Game.Economy.Resources>();
@@ -117,6 +125,9 @@ namespace SpatialDemand.Mod
             using var entities = shops.ToEntityArray(Allocator.Temp);
             foreach (var shop in entities)
             {
+                // A shop is watched from when it has premises: one still waiting for
+                // them sells nothing, and counting that time would read low for good.
+                if (!em.HasComponent<Game.Buildings.PropertyRenter>(shop) || em.GetComponentData<Game.Buildings.PropertyRenter>(shop).m_Property == Entity.Null) { meters.Remove(shop); continue; }
                 var prefab = em.GetComponentData<PrefabRef>(shop).m_Prefab;
                 if (!em.HasComponent<IndustrialProcessData>(prefab)) continue;
                 var output = em.GetComponentData<IndustrialProcessData>(prefab).m_Output.m_Resource;

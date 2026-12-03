@@ -44,7 +44,12 @@ namespace SpatialDemand.Mod
         private SimulationSystem simulation = null!;
         private TaxSystem taxes = null!;
         private readonly Dictionary<Entity, Seeker> recent = new Dictionary<Entity, Seeker>();
-        private const int MaxRemembered = 4000;
+        // Enough for a day's seekers in a large city. How many there are is what
+        // tells the projection how many households each one it looks at stands for.
+        private const int MaxRemembered = 100000;
+        // A household still looking is read again this often, not at every pass.
+        private const uint RereadFrames = 1024;
+        private uint lastForget;
 
         private bool stopped;
 
@@ -108,6 +113,7 @@ namespace SpatialDemand.Mod
         {
             recent.Clear();
             reader.Read(out int format);
+            if (!CapabilitySystem.KnownFormat("seeker recorder", format, SaveFormat)) return;
             reader.Read(out int count);
             for (int i = 0; i < count; i++)
             {
@@ -128,7 +134,19 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate()
         {
-            if (stopped || !Wanted || seekers.IsEmpty) return;
+            long started = Timing.Start();
+            try { Work(); }
+            finally { Timing.Stop("seeker recorder", started); }
+        }
+
+        private void Work()
+        {
+            if (stopped) return;
+            // With nothing using the record it is not kept: switched on later, a
+            // capability must not judge by households that looked days ago.
+            if (!Wanted) { recent.Clear(); return; }
+            // The window is kept whether or not any household is looking right now.
+            if (seekers.IsEmpty) { ForgetOld(simulation.frameIndex); return; }
             try
             {
                 EntityManager.CompleteAllTrackedJobs();
@@ -143,6 +161,7 @@ namespace SpatialDemand.Mod
                 using var entities = seekers.ToEntityArray(Allocator.Temp);
                 foreach (var household in entities)
                 {
+                    if (recent.TryGetValue(household, out var before) && unchecked(frame - before.Frame) < RereadFrames) continue;
                     var members = em.GetBuffer<HouseholdCitizen>(household, true);
                     if (members.Length == 0) continue;
                     int children = 0, happy = 0;
@@ -166,7 +185,7 @@ namespace SpatialDemand.Mod
                         CurrentHome = home,
                     };
                 }
-                Forget(frame);
+                ForgetOld(frame);
             }
             catch (System.Exception error)
             {
@@ -175,8 +194,10 @@ namespace SpatialDemand.Mod
             }
         }
 
-        private void Forget(uint frame)
+        private void ForgetOld(uint frame)
         {
+            if (unchecked(frame - lastForget) < RereadFrames && recent.Count <= MaxRemembered) return;
+            lastForget = frame;
             uint window = (uint)(System.Math.Max(0.05f, Mod.Settings?.SeekerWindowDays ?? 1f) * GameReads.FramesPerDay);
             foreach (var old in recent.Where(p => unchecked(frame - p.Value.Frame) > window).Select(p => p.Key).ToList())
                 recent.Remove(old);
@@ -185,8 +206,18 @@ namespace SpatialDemand.Mod
                     recent.Remove(old);
         }
 
-        // The most recent seekers first, up to a limit.
-        public List<Seeker> Recent(int limit) =>
-            recent.Values.OrderByDescending(s => s.Frame).Take(limit).ToList();
+        // The recorded seekers, most recent first. Where there are more than the limit,
+        // every so-many-th of them, so that those looked at are households from the
+        // whole window and each stands for the same number.
+        public List<Seeker> Recent(int limit)
+        {
+            if (recent.Count <= limit) return recent.Values.OrderByDescending(s => s.Frame).ToList();
+            var all = new Seeker[recent.Count];
+            recent.Values.CopyTo(all, 0);
+            var sample = new List<Seeker>(limit);
+            double step = all.Length / (double)limit;
+            for (int i = 0; i < limit; i++) sample.Add(all[(int)(i * step)]);
+            return sample.OrderByDescending(s => s.Frame).ToList();
+        }
     }
 }

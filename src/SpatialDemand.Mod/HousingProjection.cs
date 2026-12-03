@@ -48,6 +48,10 @@ namespace SpatialDemand.Mod
             // of them are held to the world outside rather than to another home here.
             public double MiddleHappiness;
             public int HeldByOutside, CanBid;
+            // How many recorded seekers each one looked at stands for. Above one in a
+            // city with more seekers than can be looked at; free homes are then counted
+            // in the same proportion, so that homes per seeker stay as they are.
+            public double Weight = 1;
             public HomeOutcome[]? Outcomes;
             public double?[]? References;
             // Scores of the standing options, per household, computed once; the last
@@ -90,10 +94,13 @@ namespace SpatialDemand.Mod
                 matrix != null && o <= proposalColumn && o < matrix[h].Length ? matrix[h][o] : Compute(h, o);
         }
 
-        private const int MaxSeekers = 300, MaxOptions = 400;
+        private const int MaxSeekers = 300, MaxOptions = 600;
         // Residents looked at for the typical home.
-        private const int MaxResidents = 200;
-        private EntityQuery homes, residents;
+        private const int MaxResidents = 2000;
+        private EntityQuery homes, homesFree, homesBuilding, residents;
+        // The homes on each street, for lending a proposal its neighbour's figures.
+        private Dictionary<Entity, List<(Entity building, float curve)>>? onStreet;
+        private uint onStreetFrame;
         private SimulationSystem simulation = null!;
         private HomeScoreAdapter adapter = null!;
         private HouseholdCosts costs = null!;
@@ -120,10 +127,49 @@ namespace SpatialDemand.Mod
                 All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<ResidentialProperty>() },
                 None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Abandoned>(), ComponentType.ReadOnly<Condemned>() },
             });
+            // Only buildings with a home on the market or still being built are read
+            // for the options: a city has few of those among all its homes.
+            EntityQueryDesc Homes(ComponentType state) => new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<ResidentialProperty>(), state },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Abandoned>(), ComponentType.ReadOnly<Condemned>() },
+            };
+            homesFree = GetEntityQuery(Homes(ComponentType.ReadOnly<PropertyOnMarket>()));
+            homesBuilding = GetEntityQuery(Homes(ComponentType.ReadOnly<UnderConstruction>()));
             Enabled = false;
         }
 
         protected override void OnUpdate() { }
+
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            onStreet = null;
+        }
+
+        private struct Candidate
+        {
+            public Entity Building, Prefab;
+            public Building Data;
+            public int Free;
+            public double Rent;
+            public bool BeingBuilt;
+            // Between 0 and 1, the same for a building at every look and after a load.
+            public double Draw;
+        }
+
+        // A number between 0 and 1 that depends only on where something stands.
+        private static double DrawAt(float x, float z)
+        {
+            double v = Math.Sin(x * 12.9898 + z * 78.233) * 43758.5453;
+            return v - Math.Floor(v);
+        }
+
+        // Free homes in a building when each seeker looked at stands for several: the
+        // same share of them, rounded up or down by the building's own draw so that
+        // the city's total comes out right and a building's count does not flicker.
+        private static int Share(int free, double weight, double draw) =>
+            weight <= 1 ? free : (int)Math.Floor(free / weight + draw);
 
         // Builds the market as it stands. Call after completing jobs. Null if the game's
         // score inputs are not ready.
@@ -145,45 +191,70 @@ namespace SpatialDemand.Mod
                     bills[home] = b = costs.HomeBills(home, em.GetComponentData<PrefabRef>(home).m_Prefab, economy);
                 return b;
             }
-            using var entities = homes.ToEntityArray(Allocator.Temp);
-            foreach (var building in entities)
-            {
-                if (view.Options.Count >= MaxOptions) break;
-                var prefab = em.GetComponentData<PrefabRef>(building).m_Prefab;
-                bool building_ = em.HasComponent<UnderConstruction>(building);
-                if (building_)
+            var candidates = new List<Candidate>();
+            for (int pass = 0; pass < 2; pass++)
+            using (var entities = (pass == 0 ? homesBuilding : homesFree).ToEntityArray(Allocator.Temp))
+                foreach (var building in entities)
                 {
-                    var next = em.GetComponentData<UnderConstruction>(building).m_NewPrefab;
-                    if (next != Entity.Null) prefab = next;
-                }
-                if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
-                int units = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential);
-                if (units <= 0) continue;
-                var data = em.GetComponentData<Building>(building);
-                double rent;
-                int free;
-                if (building_)
-                {
-                    free = units;
-                    rent = GameReads.RentPerUnit(em, prefab, GameReads.LandValueOf(em, data.m_RoadEdge), economy);
-                }
-                else
-                {
-                    if (!em.HasComponent<PropertyOnMarket>(building)) continue;
+                    var prefab = em.GetComponentData<PrefabRef>(building).m_Prefab;
+                    bool building_ = em.HasComponent<UnderConstruction>(building);
+                    // A building being rebuilt while on the market was read in the first pass.
+                    if (building_ && pass == 1) continue;
+                    if (building_)
+                    {
+                        var next = em.GetComponentData<UnderConstruction>(building).m_NewPrefab;
+                        if (next != Entity.Null) prefab = next;
+                    }
+                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                    int units = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential);
+                    if (units <= 0) continue;
+                    var data = em.GetComponentData<Building>(building);
+                    // Homes not taken: a building going up has none taken, one being
+                    // rebuilt to a higher level keeps its households.
                     int households = 0;
                     if (em.HasBuffer<Renter>(building))
                         foreach (var r in em.GetBuffer<Renter>(building, true))
                             if (em.HasComponent<Household>(r.m_Renter)) households++;
-                    free = units - households;
-                    rent = em.GetComponentData<PropertyOnMarket>(building).m_AskingRent;
+                    int free = units - households;
+                    if (free <= 0) continue;
+                    double rent = building_ ? GameReads.RentPerUnit(em, prefab, GameReads.LandValueOf(em, data.m_RoadEdge), economy)
+                                            : em.GetComponentData<PropertyOnMarket>(building).m_AskingRent;
+                    var at = em.HasComponent<Game.Objects.Transform>(building) ? em.GetComponentData<Game.Objects.Transform>(building).m_Position : default;
+                    candidates.Add(new Candidate { Building = building, Prefab = prefab, Data = data, Free = free, Rent = rent, BeingBuilt = building_, Draw = DrawAt(at.x, at.z) });
+                    if (building_) view.UnderConstruction += free; else view.FreeNow += free;
                 }
-                if (free <= 0) continue;
-                view.Options.Add(new HomeOption { Units = free, Rent = rent, Bills = building_ ? costs.HomeBills(Entity.Null, prefab, economy) : BillsAt(building) });
-                view.Buildings.Add(building);
-                view.Qualities.Add(adapter.Quality(building, prefab, data));
-                if (building_) view.UnderConstruction += free; else view.FreeNow += free;
+            // Each seeker looked at stands for this many of those recorded. If the free
+            // homes in that proportion are still more buildings than can be looked at,
+            // fewer seekers are looked at, each standing for more.
+            var sample = recorder.Recent(MaxSeekers);
+            double weight = sample.Count > 0 ? Math.Max(1.0, recorder.Count / (double)sample.Count) : 1;
+            for (int round = 0; round < 6; round++)
+            {
+                int kept = 0;
+                foreach (var c in candidates) if (Share(c.Free, weight, c.Draw) > 0) kept++;
+                if (kept <= MaxOptions) break;
+                weight *= 1.05 * kept / MaxOptions;
             }
-            foreach (var s in recorder.Recent(MaxSeekers))
+            int looked = sample.Count == 0 ? 0 : Math.Max(1, Math.Min(sample.Count, (int)Math.Round(recorder.Count / weight)));
+            if (looked < sample.Count)
+            {
+                var fewer = new List<SeekerRecorder.Seeker>(looked);
+                double step = sample.Count / (double)looked;
+                for (int i = 0; i < looked; i++) fewer.Add(sample[(int)(i * step)]);
+                sample = fewer;
+            }
+            if (sample.Count > 0) weight = Math.Max(1.0, recorder.Count / (double)sample.Count);
+            view.Weight = weight;
+            foreach (var c in candidates)
+            {
+                if (view.Options.Count >= MaxOptions) break;
+                int share = Share(c.Free, weight, c.Draw);
+                if (share <= 0) continue;
+                view.Options.Add(new HomeOption { Units = share, Rent = c.Rent, Bills = c.BeingBuilt ? costs.HomeBills(Entity.Null, c.Prefab, economy) : BillsAt(c.Building) });
+                view.Buildings.Add(c.Building);
+                view.Qualities.Add(adapter.Quality(c.Building, c.Prefab, c.Data));
+            }
+            foreach (var s in sample)
             {
                 double current = double.NegativeInfinity, cost = 0;
                 // A household recorded while it had no home may have found one since.
@@ -252,14 +323,37 @@ namespace SpatialDemand.Mod
         }
 
         // A neighbour on the same street to borrow per-building factors from.
-        public Entity Neighbour(Entity edge)
+        // The finished home nearest along the street, so the answer does not depend on
+        // the order the game happens to list buildings in. The list of homes by street
+        // is read again every 1024 frames.
+        public Entity Neighbour(Entity edge, float curvePosition)
         {
             if (edge == Entity.Null) return Entity.Null;
             var em = EntityManager;
-            using var entities = homes.ToEntityArray(Allocator.Temp);
-            foreach (var b in entities)
-                if (em.GetComponentData<Building>(b).m_RoadEdge == edge && !em.HasComponent<UnderConstruction>(b)) return b;
-            return Entity.Null;
+            uint frame = simulation.frameIndex;
+            if (onStreet == null || unchecked(frame - onStreetFrame) >= 1024)
+            {
+                onStreet = new Dictionary<Entity, List<(Entity, float)>>();
+                onStreetFrame = frame;
+                using var entities = homes.ToEntityArray(Allocator.Temp);
+                using var datas = homes.ToComponentDataArray<Building>(Allocator.Temp);
+                for (int i = 0; i < entities.Length; i++)
+                {
+                    if (datas[i].m_RoadEdge == Entity.Null) continue;
+                    if (!onStreet.TryGetValue(datas[i].m_RoadEdge, out var list)) onStreet[datas[i].m_RoadEdge] = list = new List<(Entity, float)>();
+                    list.Add((entities[i], datas[i].m_CurvePosition));
+                }
+            }
+            if (!onStreet.TryGetValue(edge, out var there)) return Entity.Null;
+            Entity best = Entity.Null;
+            float nearest = float.MaxValue;
+            foreach (var (building, curve) in there)
+            {
+                float d = Math.Abs(curve - curvePosition);
+                if (d >= nearest || !em.Exists(building) || em.HasComponent<UnderConstruction>(building) || em.HasComponent<Deleted>(building)) continue;
+                nearest = d; best = building;
+            }
+            return best;
         }
 
         // The highest rent per home at which a proposed building would fill.
@@ -268,9 +362,12 @@ namespace SpatialDemand.Mod
             if (!EntityManager.HasComponent<BuildingPropertyData>(prefab)) return null;
             int units = EntityManager.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential);
             if (units <= 0 || view.Seekers.Count == 0) return null;
-            var quality = adapter.Quality(Neighbour(location.m_RoadEdge), prefab, location);
+            var quality = adapter.Quality(Neighbour(location.m_RoadEdge, location.m_CurvePosition), prefab, location);
             view.EnsureMatrix(); // fix the standing options' scores before the proposal is added
-            view.Options.Add(new HomeOption { Units = units, Rent = 0, Bills = costs.HomeBills(Entity.Null, prefab, view.Economy) });
+            // Where each seeker looked at stands for several, the building fills when
+            // its homes in that proportion are taken, and at least one.
+            int needed = view.Weight <= 1 ? units : Math.Max(1, (int)Math.Ceiling(units / view.Weight));
+            view.Options.Add(new HomeOption { Units = needed, Rent = 0, Bills = costs.HomeBills(Entity.Null, prefab, view.Economy) });
             view.Qualities.Add(quality);
             try
             {
@@ -330,7 +427,16 @@ namespace SpatialDemand.Mod
                 if (bids[t].Count == 0) continue;
                 double rent = Math.Max(1, streets[t].Rent);
                 var ratios = new List<double>(bids[t].Count);
-                foreach (double bid in bids[t]) ratios.Add(bid / rent);
+                // Each bid stands for as many households as its seeker does.
+                double owed = 0;
+                foreach (double bid in bids[t])
+                {
+                    owed += view.Weight;
+                    int copies = (int)owed;
+                    owed -= copies;
+                    for (int c = 0; c < copies && ratios.Count < 4096; c++) ratios.Add(bid / rent);
+                }
+                if (ratios.Count == 0) continue;
                 result[streets[t].Street] = ratios;
             }
             return result;

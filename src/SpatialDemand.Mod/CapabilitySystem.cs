@@ -23,6 +23,9 @@ namespace SpatialDemand.Mod
         // The mode actually in force: Off after a fault, whatever was requested.
         protected CapabilityMode Mode => modeSwitch.Current;
 
+        // Whether the capability is acting now: false after a fault, whatever the setting says.
+        internal bool Applied => modeSwitch.Current == CapabilityMode.Apply;
+
         public abstract void Release();
         public abstract void Maintain();
         public abstract void Run(bool apply);
@@ -39,6 +42,20 @@ namespace SpatialDemand.Mod
         // the game: what Apply changed is still handled by Release.
         protected virtual void ForgetCity() { }
 
+        // Called once when the capability becomes Off, after Release. Off means as if
+        // the capability did not exist, so what it had worked out about the city goes
+        // too: switched on again later, it starts from the city as it is then. Receipts
+        // still awaited are not part of that; Maintain goes on checking them.
+        protected virtual void SwitchedOff() { }
+
+        // Whether a save's record of this capability is in a format this version reads.
+        internal static bool KnownFormat(string name, int format, int known)
+        {
+            if (format == known) return true;
+            Mod.Log.Warn($"{name}: the save holds its record in format {format}; this version reads format {known}, so it starts without the record");
+            return false;
+        }
+
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
@@ -53,9 +70,17 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate()
         {
+            long started = Timing.Start();
             var previous = modeSwitch.Step(RequestedMode, this);
+            Timing.Stop(CapabilityName, started);
+            Timing.Report(World.GetOrCreateSystemManaged<Game.Simulation.SimulationSystem>().frameIndex);
             if (previous != modeSwitch.Current)
+            {
                 Mod.Log.Info($"{CapabilityName} mode {previous} -> {modeSwitch.Current}");
+                if (modeSwitch.Current == CapabilityMode.Off)
+                    try { SwitchedOff(); }
+                    catch (System.Exception error) { Mod.Log.Error(error, $"{CapabilityName} could not clear its memory when switched off"); }
+            }
             if (modeSwitch.Faulted && !faultReported)
             {
                 faultReported = true;

@@ -35,6 +35,8 @@ from the source snapshot in [references](references.md), not the current game.
 - **Version 0.15 settles the settings:** five capability switches, quotes always by
   the game's accounts, and two faults in how settings combine fixed. See "Built in
   0.15" below.
+- **Version 0.16 fixes faults in how capabilities switch and cuts the work that grew
+  with the size of the city.** See "Built in 0.16" below.
 - **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
   source. Systems live for the whole game session, so every capability and service
   now forgets the loaded city before another save loads. See
@@ -427,6 +429,79 @@ how they combine.
   system it does not have. Only the diagnostics' tracking and the list of companies
   being kept waiting for a site still start again on a load.
 
+### Built in 0.16
+
+No new capability. The whole mod was read for faults and for what a large city would
+cost it; until now it had only run on a city of about 550 households.
+
+- **Off forgets.** A capability switched to Off drops what it had worked out about
+  the city: street values, wage premiums, trade price drift, how long premises have
+  stood empty. It already did so when a city was loaded with it Off. Before, market
+  land value switched back on stamped its days-old values over the game's.
+- **Construction's mark for a batch proposed past the demand bars lasts one update.**
+  The spawner's proposals arrive at the end of the frame they were made in, so the
+  batch is there by then or was never made. Before, the mark stayed set until a batch
+  came, and after Apply was switched off the next batch the game proposed by its own
+  demand was deleted.
+- **The seeker record keeps to its window** whether or not a household is looking at
+  that moment, and is dropped while nothing uses it.
+- **Save formats are checked.** A record in a format this version does not read is
+  left unread, with a line in the log.
+- **Each seeker looked at stands for several in a large city.** The projection looks
+  at 300 recorded seekers at most. Where more are recorded, those looked at are
+  spread over the whole window; free homes are counted in the same proportion, each
+  building rounded by a draw fixed by where it stands; a proposal fills when its
+  homes in that proportion are taken; and each bid for a full street counts for as
+  many households as its seeker stands for. Before, 300 seekers were set against up
+  to 400 buildings' free homes whatever the size of the city, so a large city looked
+  short of demand. The record holds up to 100,000 seekers; it held 4,000.
+- **A home being rebuilt to a higher level** counts only its homes not taken. Before,
+  all of them counted as free.
+- **Less depends on the order the game lists things in,** which a load can change. A
+  proposal borrows its per-building figures from the nearest finished home along its
+  street, not the first one listed. The typical home is taken from 2,000 residents,
+  not 200.
+- **Work that grew with the city is kept or cut down:**
+  - a quote, and the averages around a place, are kept until the company records
+    are next read;
+  - the company records are read every 256 frames up to 400 companies and in
+    proportion less often above that, at least 32 times a game day;
+  - free homes and premises are read from buildings with something on the market or
+    being built, not from every building;
+  - a company kept waiting for a site is quoted every 256 frames, not every 16;
+  - the construction gate keeps the two markets it judges by for up to 256 and 64
+    frames, and reads one again as soon as it lets a building of that kind through;
+  - the road segment nearest a proposal is found by map square;
+  - each land value check looks at up to 3,000 full home streets and 400 full
+    business streets, a different set each time; a street not looked at holds;
+  - company entry considers 12 empty premises a run;
+  - a household still looking is read again every 1,024 frames;
+  - the prediction check reads only the companies it follows once it follows 800.
+- **Industry and offices are placed and kept waiting as shops are.** The game's
+  industrial search ignored whether a company's search was off, so it placed
+  companies the mod had just placed or was keeping out. See "Rent request" below.
+- **A sector with no company yet is left to the game.** A business is judged by how
+  its kind does; before one company of the sector has a day's figures there is
+  nothing to judge by. Before, construction on Apply refused every such building, so
+  a new city could not get its first shop, and business sites kept such companies
+  waiting for good.
+- **A company is kept waiting only if the mod could quote for it** and no free
+  signature building would suit it. The mod does not place companies in signature
+  buildings; before, it also kept away the companies the game would have put there.
+- **Turning companies away follows market land value being in force,** not its
+  setting: after a fault there, nothing would lower rents to meet them.
+- **An empty unit pulls its street down only from the second check in a row** at
+  which the street has empty units. The rule was stated and counted but not applied
+  since 0.12, so a building just finished pulled its street down at once.
+- **Shop sales are measured from when a shop has premises.** Before, time spent
+  waiting for premises counted, and such a shop read low for good.
+- **Smaller ones:** the industrial pass reads the setting itself, so it cannot run
+  once more after business sites is switched off; lot-ranking weights are set and
+  restored one by one, leaving the game's other weights alone; the prediction check
+  no longer stops when a company it follows is gone.
+- **Timing in the log.** About every 16,384 frames one line says how long each
+  system's updates took in that stretch, how many there were and the longest.
+
 ## Downstream effects of each thing the mod writes
 
 ### Rent request
@@ -437,8 +512,16 @@ off the company's search.
 - **Tenancy processing** (every 16 frames) is the final arbiter. It can refuse a
   request if another renter got there first, so the mod must check afterwards and
   turn the search back on. The receipt mechanic copied from earlier code does this.
-- **The game's commercial and industrial property searches** skip a company whose
-  search is off, so the two never both place the same company.
+- **The game's commercial property search** skips a company whose search is off, so
+  the two never both place the same shop.
+- **The game's industrial property search** looks at every company without premises,
+  whether or not its search is on. While business sites or company entry submits
+  requests, the mod gives that search a query like the commercial one (the private
+  field `m_IndustryQuery`), and hands the original back on Release. Without this the
+  game placed a company again in the frame the mod placed it, and one company could
+  end in two buildings' tenant lists. The game's company update switches a waiting
+  company's search back on, as it does for shops. Warehouse companies have no such
+  update, so the mod switches theirs back on.
 - **Company spawning** creates a new seeking company for a product only when none is
   already seeking. Placing companies faster or slower changes how often it spawns.
 - **Company move-away** later judges each company on its income. A badly placed

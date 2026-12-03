@@ -11,8 +11,13 @@ nearby, instead of to citywide demand bars.
 - [In-game checks](docs/in-game-checks.md): what has been tried in the game.
 - [References](docs/references.md): where claims about the game come from.
 
-**Status: version 0.6, foundation only, untested in the game.** This is a rewrite from
-an empty tree. It loads and does nothing: no capability is registered yet.
+**Status: version 0.16, a test build.** Five capabilities and two displays are built
+and have been run in the game (1.7.0f1) on a small city: business type by site, market
+land value, construction by fill price, site-led company entry and outside trade
+prices, with a demand display and a map view. Local wages is experimental. Everything
+is Off by default. What each version did in the game is in the
+[in-game checks](docs/in-game-checks.md); 0.16 is the first version meant to cope with
+a large city, and that is not yet shown.
 
 ## The rule every capability follows
 
@@ -68,10 +73,17 @@ write into the installed mods folder.
 
 | File | Responsibility |
 | --- | --- |
-| `src/SpatialDemand.Core/Capability.cs` | The switching rule |
+| `src/SpatialDemand.Core/` | The rules with no game code in them: the switching rule, the home market, land value steps, site matching, staffing, accounts |
+| `src/SpatialDemand.Mod/Mod.cs` | Entry point: which system runs where in the game's update |
 | `src/SpatialDemand.Mod/CapabilitySystem.cs` | Base for every capability in the game |
-| `src/SpatialDemand.Mod/Mod.cs` | Entry point |
-| `tests/SpatialDemand.Tests/` | Portable checks |
+| `src/SpatialDemand.Mod/Settings.cs` | The settings and their descriptions |
+| `BusinessSitesSystem.cs`, `MarketLandValueSystem.cs`, `ConstructionGateSystem.cs`, `CompanyEntrySystem.cs`, `TradePriceSystem.cs`, `LocalWageSystem.cs` | The capabilities |
+| `HousingProjection.cs`, `SeekerRecorder.cs`, `HomeScoreAdapter.cs`, `HouseholdCosts.cs` | Shared: households, homes and what a home is worth |
+| `BusinessBook.cs`, `BusinessSiteMarket.cs`, `LabourMarket.cs`, `SalesMeterSystem.cs`, `SiteRecordsSystem.cs` | Shared: companies, premises, staff and sales |
+| `ProposalEvaluator.cs` | Shared: judging a building the game proposes |
+| `DemandDisplaySystem.cs`, `LocalDemandViewSystem.cs` | The two displays |
+| `PredictionCheckSystem.cs`, `SiteRecordsDiagnosticSystem.cs`, `StaffingDiagnosticSystem.cs`, `Timing.cs` | Diagnostics, for the log only |
+| `tests/SpatialDemand.Tests/` | Portable checks of the core |
 
 ## Earlier work
 

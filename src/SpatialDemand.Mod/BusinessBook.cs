@@ -124,8 +124,74 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<(float, float, float), (double homes, double shopSpaceBuilding)> around = new Dictionary<(float, float, float), (double, double)>();
         private readonly Dictionary<(Resource, float, float, float), (double customers, double sellers)> sellersAround = new Dictionary<(Resource, float, float, float), (double, double)>();
 
+        // Kept between refreshes so that a large city does not pay for the same work
+        // at every pass: quotes already worked out, and for each place the averages
+        // over the companies around it. While a refresh is running none of these is
+        // used, since the records they are taken from are still being filled in.
+        private struct QuoteKey : IEquatable<QuoteKey>
+        {
+            public Entity Prefab, BuildingPrefab, Edge, Building;
+            public float X, Z, CurvePos, Radius;
+            public double Rent;
+            public int Flags;
+            public bool Equals(QuoteKey o) =>
+                Prefab == o.Prefab && X == o.X && Z == o.Z && Rent == o.Rent && BuildingPrefab == o.BuildingPrefab && Edge == o.Edge &&
+                Building == o.Building && CurvePos == o.CurvePos && Radius == o.Radius && Flags == o.Flags;
+            public override bool Equals(object? o) => o is QuoteKey k && Equals(k);
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = Prefab.Index;
+                    h = h * 397 ^ X.GetHashCode(); h = h * 397 ^ Z.GetHashCode(); h = h * 397 ^ Rent.GetHashCode();
+                    h = h * 397 ^ BuildingPrefab.Index; h = h * 397 ^ Flags;
+                    return h;
+                }
+            }
+        }
+        private struct Point { public float X, Z; public double Value; }
+        private readonly Dictionary<QuoteKey, (bool ok, Explained result)> quotes = new Dictionary<QuoteKey, (bool, Explained)>();
+        private readonly Dictionary<(Resource, float, float, float), double> transportAround = new Dictionary<(Resource, float, float, float), double>();
+        private readonly Dictionary<(Resource, float, float, float), double> paidAround = new Dictionary<(Resource, float, float, float), double>();
+        private readonly Dictionary<(float, float, float), double> premiumAround = new Dictionary<(float, float, float), double>();
+        private readonly List<Point> premiumPoints = new List<Point>();
+        private readonly List<Point>[] efficiencyPoints = { new List<Point>(), new List<Point>() };
+        private readonly Dictionary<Resource, List<Point>> sellerPoints = new Dictionary<Resource, List<Point>>();
+        private bool refreshing, pointsBuilt;
+
         public IReadOnlyList<CompanyRecord> Records => records;
         public uint RefreshedFrame { get; private set; }
+
+        // How long the records are kept before they are read again. Reading them takes
+        // time in proportion to the number of companies, so a large city reads them
+        // less often: every 256 frames up to 400 companies, then in proportion, and at
+        // least 32 times a game day.
+        public uint RefreshInterval => (uint)Math.Min(8192, Math.Max(256, (long)records.Count * 256 / 400));
+
+        private void DropKept()
+        {
+            quotes.Clear(); transportAround.Clear(); paidAround.Clear(); premiumAround.Clear();
+            premiumPoints.Clear(); efficiencyPoints[0].Clear(); efficiencyPoints[1].Clear(); sellerPoints.Clear();
+            pointsBuilt = false;
+        }
+
+        // The few figures the averages around a place need from each company, set out
+        // once per refresh so the averages do not walk the full records.
+        private void BuildPoints()
+        {
+            if (pointsBuilt) return;
+            pointsBuilt = true;
+            foreach (var r in records)
+            {
+                if (r.WagePremium != 0) premiumPoints.Add(new Point { X = r.X, Z = r.Z, Value = r.WagePremium });
+                if (r.PlaceEfficiency > 0) efficiencyPoints[r.Commercial ? 1 : 0].Add(new Point { X = r.X, Z = r.Z, Value = r.PlaceEfficiency });
+                if (r.Commercial)
+                {
+                    if (!sellerPoints.TryGetValue(r.Output, out var list)) sellerPoints[r.Output] = list = new List<Point>();
+                    list.Add(new Point { X = r.X, Z = r.Z, Value = r.Customers });
+                }
+            }
+        }
 
         protected override void OnCreate()
         {
@@ -162,6 +228,7 @@ namespace SpatialDemand.Mod
             cityUnits.Clear(); unitsAround.Clear(); meteredFees.Clear();
             passingShare.Clear(); passingShareAll = 0;
             staffingReady = false; ledgerReady = false;
+            DropKept();
         }
 
         // Quotes always use the staffing projection and follow the game's accounts.
@@ -182,6 +249,13 @@ namespace SpatialDemand.Mod
         {
             var em = EntityManager;
             Forget();
+            refreshing = true;
+            try { RefreshRecords(frame, em); }
+            finally { refreshing = false; DropKept(); }
+        }
+
+        private void RefreshRecords(uint frame, EntityManager em)
+        {
             var prefabSums = new Dictionary<Entity, Profile>();
             var outputSums = new Dictionary<(Resource, bool), Profile>();
             var sectorSums = new Dictionary<bool, Profile>();
@@ -343,6 +417,9 @@ namespace SpatialDemand.Mod
             return bySector.TryGetValue(commercial, out profile);
         }
 
+        // Whether any company of the sector has figures to judge its kind by.
+        public bool HasProfile(bool commercial) => bySector.ContainsKey(commercial);
+
         public double Price(Resource resource)
         {
             if (resource == Resource.NoResource) return 0;
@@ -351,6 +428,14 @@ namespace SpatialDemand.Mod
         }
 
         private double NearbyTransport(Resource input, float x, float z, float radius)
+        {
+            if (refreshing) return NearbyTransportNow(input, x, z, radius);
+            if (!transportAround.TryGetValue((input, x, z, radius), out double known))
+                transportAround[(input, x, z, radius)] = known = NearbyTransportNow(input, x, z, radius);
+            return known;
+        }
+
+        private double NearbyTransportNow(Resource input, float x, float z, float radius)
         {
             if (!transport.TryGetValue(input, out var list)) return 0;
             double sum = 0, weight = 0;
@@ -392,6 +477,24 @@ namespace SpatialDemand.Mod
         public bool TryQuote(Entity prefab, IndustrialProcessData process, bool commercial, Place place,
             float radius, IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> sites, out Explained result, bool? staffing = null, bool? ledger = null)
         {
+            // The same type at the same place and rent gets the same quote until the
+            // records are read again.
+            var key = new QuoteKey
+            {
+                Prefab = prefab, BuildingPrefab = place.BuildingPrefab, Edge = place.Edge, Building = place.Building,
+                X = place.X, Z = place.Z, CurvePos = place.CurvePos, Radius = radius, Rent = place.Rent,
+                Flags = (commercial ? 1 : 0) | (staffing.HasValue ? (staffing.Value ? 2 : 4) : 0) | (ledger.HasValue ? (ledger.Value ? 8 : 16) : 0),
+            };
+            if (quotes.TryGetValue(key, out var kept)) { result = kept.result; return kept.ok; }
+            bool ok = WorkOutQuote(prefab, process, commercial, place, radius, sites, out result, staffing, ledger);
+            if (quotes.Count >= 100000) quotes.Clear();
+            quotes[key] = (ok, result);
+            return ok;
+        }
+
+        private bool WorkOutQuote(Entity prefab, IndustrialProcessData process, bool commercial, Place place,
+            float radius, IReadOnlyDictionary<(Entity edge, SiteUse use), SiteRecord> sites, out Explained result, bool? staffing, bool? ledger)
+        {
             float x = place.X, z = place.Z;
             double rent = place.Rent;
             result = default;
@@ -403,14 +506,15 @@ namespace SpatialDemand.Mod
             {
                 if (!sellersAround.TryGetValue((output, x, z, radius), out var sellers))
                 {
-                    foreach (var r in records)
-                    {
-                        if (!r.Commercial || r.Output != output) continue;
-                        double dx = r.X - x, dz = r.Z - z;
-                        double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
-                        if (w <= 0) continue;
-                        sellers.customers += w * r.Customers; sellers.sellers += w;
-                    }
+                    BuildPoints();
+                    if (sellerPoints.TryGetValue(output, out var sellersOfIt))
+                        foreach (var p in sellersOfIt)
+                        {
+                            double dx = p.X - x, dz = p.Z - z;
+                            double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
+                            if (w <= 0) continue;
+                            sellers.customers += w * p.Value; sellers.sellers += w;
+                        }
                     sellersAround[(output, x, z, radius)] = sellers;
                 }
                 if (!around.TryGetValue((x, z, radius), out var nearby))
@@ -570,8 +674,14 @@ namespace SpatialDemand.Mod
 
         // The seller's add-on that buyers of an input near a place have been paying:
         // nothing from a factory or extractor, something from a warehouse or from outside.
-        private double NearbyPaid(Resource input, float x, float z, float radius) =>
-            input == Resource.NoResource ? 0 : NearbyAverage(paid, input, x, z, radius, cityFallback: true);
+        private double NearbyPaid(Resource input, float x, float z, float radius)
+        {
+            if (input == Resource.NoResource) return 0;
+            if (refreshing) return NearbyAverage(paid, input, x, z, radius, cityFallback: true);
+            if (!paidAround.TryGetValue((input, x, z, radius), out double known))
+                paidAround[(input, x, z, radius)] = known = NearbyAverage(paid, input, x, z, radius, cityFallback: true);
+            return known;
+        }
 
         private static readonly EfficiencyFactor[] OwnFactors =
         {
@@ -598,14 +708,14 @@ namespace SpatialDemand.Mod
         {
             if (efficiencyAround.TryGetValue((commercial, x, z, radius), out double known)) return known;
             double sum = 0, weight = 0, all = 0; int n = 0;
-            foreach (var r in records)
+            BuildPoints();
+            foreach (var p in efficiencyPoints[commercial ? 1 : 0])
             {
-                if (r.Commercial != commercial || !(r.PlaceEfficiency > 0)) continue;
-                all += r.PlaceEfficiency; n++;
-                double dx = r.X - x, dz = r.Z - z;
+                all += p.Value; n++;
+                double dx = p.X - x, dz = p.Z - z;
                 double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
                 if (w <= 0) continue;
-                sum += w * r.PlaceEfficiency; weight += w;
+                sum += w * p.Value; weight += w;
             }
             double result = weight > 0 ? sum / weight : n > 0 ? all / n : 1;
             efficiencyAround[(commercial, x, z, radius)] = result;
@@ -614,16 +724,19 @@ namespace SpatialDemand.Mod
 
         private double PremiumAt(float x, float z, float radius)
         {
+            BuildPoints();
+            // No workplace pays a premium unless local wages is on.
+            if (premiumPoints.Count == 0) return 0;
+            if (premiumAround.TryGetValue((x, z, radius), out double known)) return known;
             double sum = 0, weight = 0;
-            foreach (var r in records)
+            foreach (var p in premiumPoints)
             {
-                if (r.WagePremium == 0) continue;
-                double dx = r.X - x, dz = r.Z - z;
+                double dx = p.X - x, dz = p.Z - z;
                 double w = Nearby.Weight(Math.Sqrt(dx * dx + dz * dz), radius);
                 if (w <= 0) continue;
-                sum += w * r.WagePremium; weight += w;
+                sum += w * p.Value; weight += w;
             }
-            return weight > 0 ? sum / weight : 0;
+            return premiumAround[(x, z, radius)] = weight > 0 ? sum / weight : 0;
         }
 
         // City fees for power, water, sewage and garbage that one renter of a building

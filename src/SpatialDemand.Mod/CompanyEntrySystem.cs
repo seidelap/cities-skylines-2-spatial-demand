@@ -29,6 +29,7 @@ namespace SpatialDemand.Mod
     public partial class CompanyEntrySystem : CapabilitySystem, IDefaultSerializable
     {
         private const int SaveFormat = 1;
+        private const int MaxSitesPerRun = 12;
         private struct Pending { public Entity Site; public uint Frame; }
 
         private BusinessSiteMarket market = null!;
@@ -68,12 +69,15 @@ namespace SpatialDemand.Mod
         }
 
         // Nothing to undo: companies already created are ordinary companies.
-        public override void Release() { }
+        public override void Release() { market.SkipIdleIndustry(CapabilityName, false); }
 
         protected override void ForgetCity()
         {
             vacantSince.Clear(); lastCalled.Clear(); pending.Clear(); recentEntries.Clear();
         }
+
+        // The timers go; receipts still awaited and the day's count of entries stay.
+        protected override void SwitchedOff() { vacantSince.Clear(); lastCalled.Clear(); }
 
         public void SetDefaults(Context context) => ForgetCity();
 
@@ -113,6 +117,7 @@ namespace SpatialDemand.Mod
         {
             ForgetCity();
             reader.Read(out int format);
+            if (!KnownFormat(CapabilityName, format, SaveFormat)) return;
             ReadTimes(reader, vacantSince);
             ReadTimes(reader, lastCalled);
             reader.Read(out int entries);
@@ -132,6 +137,9 @@ namespace SpatialDemand.Mod
 
         public override void Maintain()
         {
+            // While companies are created or their receipts awaited, the game's
+            // industrial search must leave them alone.
+            market.SkipIdleIndustry(CapabilityName, Mode == CapabilityMode.Apply || pending.Count > 0);
             if (pending.Count == 0) return;
             var em = EntityManager;
             uint frame = simulation.frameIndex;
@@ -161,6 +169,7 @@ namespace SpatialDemand.Mod
             var view = market.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
             var free = new HashSet<Entity>(view.Free.Select(s => s.Building));
             foreach (var gone in vacantSince.Keys.Where(b => !free.Contains(b)).ToList()) vacantSince.Remove(gone);
+            foreach (var gone in lastCalled.Keys.Where(b => !free.Contains(b)).ToList()) lastCalled.Remove(gone);
             foreach (var b in free) if (!vacantSince.ContainsKey(b)) vacantSince[b] = frame;
 
             uint wait = (uint)(Math.Max(0.01f, Mod.Settings?.EntryVacantDays ?? 0.25f) * GameReads.FramesPerDay);
@@ -168,12 +177,15 @@ namespace SpatialDemand.Mod
             while (recentEntries.Count > 0 && unchecked(frame - recentEntries.Peek()) > GameReads.FramesPerDay) recentEntries.Dequeue();
             var reserved = new HashSet<Entity>(pending.Values.Select(p => p.Site));
 
+            int considered = 0;
             foreach (var site in view.Free)
             {
                 if (reserved.Contains(site.Building)) continue;
                 if (!CompanyEntry.VacantLongEnough(frame, vacantSince[site.Building], wait)) continue;
                 // Each site is considered at most once per waiting period.
                 if (lastCalled.TryGetValue(site.Building, out uint last) && unchecked(frame - last) < wait) continue;
+                // A few sites at a run; the rest come up at the next, 256 frames on.
+                if (++considered > MaxSitesPerRun) break;
                 lastCalled[site.Building] = frame;
 
                 var candidates = new List<(BusinessSiteMarket.Seeker seeker, BusinessBook.Explained quote)>();

@@ -13,7 +13,8 @@ namespace SpatialDemand.Mod
     // mode setting, all Off by default. Shared read-only services (site records, the
     // business book and site market, the home score adapter, the housing projection, the
     // proposal evaluator) are created on demand and not scheduled, except the seeker
-    // recorder, which must read households just before the game's home search.
+    // recorder, which must read households just before the game's home search, and
+    // the sales meter, which watches shops' stock.
     public sealed class Mod : IMod
     {
         internal static readonly ILog Log = LogManager.GetLogger("SpatialDemand").SetShowsErrorsInUI(false);
@@ -58,7 +59,7 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
 
             var s = Settings;
-            Log.Info($"Spatial Demand 0.15.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+            Log.Info($"Spatial Demand 0.16.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
                      $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages} (experimental), local demand view {s.LocalDemandView}, site records {s.SiteRecords}, prediction check {s.PredictionCheck}.");
         }

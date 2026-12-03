@@ -632,6 +632,10 @@ day, then loaded the next autosave with the mod removed.
   were judged, nearly all repeats. The typical home score read about -190 after
   and -202 before. Whether the load changes what is judged, or the market moved,
   was not tested.
+- **The same lot was approved three times before the save,** for the same
+  building, within three minutes. A building let through should take its lot. In
+  the second session the one building let through was built and filled. Not
+  explained, and that session's log was not kept.
 - **Homes.** Average land value on built streets held at 109 to 113; 11 to 14
   streets stepped down and 3 to 5 up at each check; 94 to 150 households bid, on
   3 to 5 of 17 to 19 full home streets. One favoured street of 5 homes reached

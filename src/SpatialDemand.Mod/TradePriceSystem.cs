@@ -56,6 +56,7 @@ namespace SpatialDemand.Mod
         // Another city has its own trade position: its prices start from the originals,
         // unless its save says how far they had drifted.
         protected override void ForgetCity() { multiplier.Clear(); }
+        protected override void SwitchedOff() => ForgetCity();
 
         public void SetDefaults(Context context) => multiplier.Clear();
 
@@ -73,6 +74,7 @@ namespace SpatialDemand.Mod
         {
             multiplier.Clear();
             reader.Read(out int format);
+            if (!KnownFormat(CapabilityName, format, SaveFormat)) return;
             reader.Read(out bool wasApplying);
             reader.Read(out int count);
             for (int i = 0; i < count; i++)

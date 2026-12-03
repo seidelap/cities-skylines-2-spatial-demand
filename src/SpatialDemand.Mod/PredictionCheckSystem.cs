@@ -166,6 +166,13 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate()
         {
+            long started = Timing.Start();
+            try { Work(); }
+            finally { Timing.Stop("prediction check", started); }
+        }
+
+        private void Work()
+        {
             if (stopped || !On) return;
             try
             {
@@ -191,9 +198,13 @@ namespace SpatialDemand.Mod
             em.CompleteDependencyBeforeRO<Game.Economy.Resources>();
             em.CompleteDependencyBeforeRO<CompanyStatisticData>();
             uint frame = simulation.frameIndex;
-            using var entities = companies.ToEntityArray(Allocator.Temp);
+            // Once as many companies are followed as will be, only those are read: a
+            // large city has many times more.
+            bool full = tracks.Count >= MostCompanies;
+            using var entities = full ? new NativeArray<Entity>(tracks.Keys.ToArray(), Allocator.Temp) : companies.ToEntityArray(Allocator.Temp);
             foreach (var company in entities)
             {
+                if (full && (!em.Exists(company) || !em.HasBuffer<Game.Economy.Resources>(company))) continue;
                 int money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Game.Economy.Resources>(company, true));
                 int counter = em.HasComponent<CompanyStatisticData>(company) ? em.GetComponentData<CompanyStatisticData>(company).m_CurrentCostOfBuyingResources : 0;
                 if (!tracks.TryGetValue(company, out var t))
@@ -378,6 +389,8 @@ namespace SpatialDemand.Mod
                 if (!r.HasLedger || !tracks.TryGetValue(r.Entity, out var t)) continue;
                 uint age = unchecked(frame - t.Since);
                 if (age < ReportEvery) continue;
+                // The records can be older than the company: it may be gone by now.
+                if (!EntityManager.Exists(r.Entity) || !EntityManager.HasBuffer<Game.Economy.Resources>(r.Entity)) continue;
                 double perDay = GameReads.FramesPerDay / (double)age;
                 string kind = KindOf(r);
                 if (!groups.TryGetValue(kind, out var g)) groups[kind] = g = new Group();

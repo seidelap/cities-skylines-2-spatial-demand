@@ -126,6 +126,10 @@ namespace SpatialDemand.Mod
             lastDaily = uint.MaxValue;
         }
 
+        // Switched on again, every street is seen for the first time and keeps the value
+        // the game has given it by then.
+        protected override void SwitchedOff() => ForgetCity();
+
         public void SetDefaults(Context context) => ForgetCity();
 
         public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
@@ -149,6 +153,7 @@ namespace SpatialDemand.Mod
         {
             ForgetCity();
             reader.Read(out int format);
+            if (!KnownFormat(CapabilityName, format, SaveFormat)) return;
             reader.Read(out bool wasSeeded);
             reader.Read(out uint last);
             reader.Read(out int count);
@@ -180,7 +185,11 @@ namespace SpatialDemand.Mod
             if (!ownedEdges.IsEmptyIgnoreFilter) EntityManager.RemoveComponent<MarketOwnedLandValue>(ownedEdges);
             if (originalWeights != null && !preferences.IsEmptyIgnoreFilter)
             {
-                preferences.SetSingleton(originalWeights.Value);
+                var restored = preferences.GetSingleton<ZonePreferenceData>();
+                restored.m_ResidentialSignificanceLandValue = originalWeights.Value.m_ResidentialSignificanceLandValue;
+                restored.m_IndustrialSignificanceLandValue = originalWeights.Value.m_IndustrialSignificanceLandValue;
+                restored.m_CommercialSignificanceLandValue = originalWeights.Value.m_CommercialSignificanceLandValue;
+                preferences.SetSingleton(restored);
                 Mod.Log.Info("market-land-value released: segments and lot-ranking weights handed back to the game");
             }
             originalWeights = null;
@@ -303,7 +312,9 @@ namespace SpatialDemand.Mod
             var current = preferences.GetSingleton<ZonePreferenceData>();
             if (originalWeights == null) originalWeights = current;
             float w = Mod.Settings?.RankingWeight ?? 1f;
-            var wanted = originalWeights.Value;
+            // Only the three land value weights are the mod's; the rest stay as the
+            // game has them now.
+            var wanted = current;
             wanted.m_ResidentialSignificanceLandValue = Math.Abs(originalWeights.Value.m_ResidentialSignificanceLandValue) * w;
             wanted.m_IndustrialSignificanceLandValue = Math.Abs(originalWeights.Value.m_IndustrialSignificanceLandValue) * w;
             wanted.m_CommercialSignificanceLandValue = 0f;
@@ -328,8 +339,25 @@ namespace SpatialDemand.Mod
             public int Total => Units[0] + Units[1] + Units[2] + Units[3];
         }
 
+        // Streets with every unit taken are what households and companies bid for. A
+        // large city has thousands; each check looks at this many of them, a different
+        // set each time, so that the check does not hold the game up. A street not
+        // looked at gets no bid at that check and holds.
+        private const int MaxHomeTargets = 3000, MaxBusinessTargets = 400;
+        private uint checks;
+
+        private static List<T> Thin<T>(List<T> all, int most, uint turn)
+        {
+            if (all.Count <= most) return all;
+            var kept = new List<T>(most);
+            double step = all.Count / (double)most, offset = turn % 89 / 89.0 * step;
+            for (int i = 0; i < most; i++) kept.Add(all[(int)(offset + i * step) % all.Count]);
+            return kept;
+        }
+
         private void Daily(bool apply, uint frame)
         {
+            checks++;
             var em = EntityManager;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
@@ -386,6 +414,8 @@ namespace SpatialDemand.Mod
                     Rent = Math.Max(1, GameReads.RentPerUnit(em, em.GetComponentData<PrefabRef>(like).m_Prefab, (float)entry.Value.Value, economy)),
                 });
             }
+            int fullHomeStreets = homeTargets.Count;
+            homeTargets = Thin(homeTargets, MaxHomeTargets, checks);
             Dictionary<Entity, List<double>>? homeBids = null;
             if (homeTargets.Count > 0)
             {
@@ -416,6 +446,8 @@ namespace SpatialDemand.Mod
                     businessUnits += on.Units[use];
                 }
             }
+            int fullBusinessStreets = businessTargets.Count;
+            businessTargets = Thin(businessTargets, MaxBusinessTargets, checks);
             Dictionary<(Entity, int), List<double>>? businessBids = null;
             int businessBidders = 0;
             if (businessTargets.Count > 0)
@@ -430,7 +462,7 @@ namespace SpatialDemand.Mod
                 var street = entry.Value;
                 units.TryGetValue(entry.Key, out var u);
                 double weighted = 0, weight = 0;
-                bool someEmpty = false;
+                bool someEmpty = false, emptyCounts = false;
                 if (u != null)
                 {
                     for (int use = 0; use < 4; use++)
@@ -438,6 +470,10 @@ namespace SpatialDemand.Mod
                         nextBusinessBid[use] = 0;
                         if (u.Units[use] > 0 && u.Occupied[use] < u.Units[use]) someEmpty = true;
                     }
+                    // An empty unit pulls down only once the street has been seen with
+                    // empty units at two checks in a row: a building just finished is
+                    // given until the next check to fill.
+                    emptyCounts = someEmpty && street.EmptyDays + 1 >= rules.EmptyDaysBeforeStepDown;
                     // The bids for homes on this street, highest first, each set against one
                     // home: a street with ten homes needs ten bidders to be pulled up in full.
                     List<double>? onThisStreet = null;
@@ -486,7 +522,11 @@ namespace SpatialDemand.Mod
                             weighted += rent * MarketLandValue.UnitPull(true, rent, fills, bid, canPay);
                             weight += rent;
                         }
-                        if (n > taken) { weighted -= rent * (n - taken); weight += rent * (n - taken); }
+                        if (n > taken)
+                        {
+                            if (emptyCounts) weighted -= rent * (n - taken);
+                            weight += rent * (n - taken);
+                        }
                     }
                 }
                 street.EmptyDays = someEmpty ? street.EmptyDays + 1 : 0;
@@ -505,8 +545,9 @@ namespace SpatialDemand.Mod
             {
                 var all = homeBids.Values.SelectMany(v => v).OrderBy(v => v).ToList();
                 homeBidsText = all.Count == 0
-                    ? $"no household bids for a home on any of {homeTargets.Count} full home streets; "
-                    : $"{all.Count} households bid for a home on {homeBids.Count} of {homeTargets.Count} full home streets, {homeBids.Values.Max(v => v.Count)} on the one with most; " +
+                    ? $"no household bids for a home on any of {homeTargets.Count} full home streets{(fullHomeStreets > homeTargets.Count ? $" looked at of {fullHomeStreets}" : "")}; "
+                    : $"{all.Count} households bid for a home on {homeBids.Count} of {homeTargets.Count} full home streets{(fullHomeStreets > homeTargets.Count ? $" looked at of {fullHomeStreets}" : "")}, {homeBids.Values.Max(v => v.Count)} on the one with most" +
+                      (homes != null && homes.Weight > 1 ? $" (each seeker looked at stands for {homes.Weight:F1})" : "") + "; " +
                       $"bids from {all[0]:F2} to {all[all.Count - 1]:F2} times the rent there, middle {all[all.Count / 2]:F2}; ";
                 if (all.Count > 0)
                 {
@@ -520,7 +561,7 @@ namespace SpatialDemand.Mod
             if (businessTargets.Count > 0)
             {
                 var all = businessBids == null ? new List<double>() : businessBids.Values.SelectMany(v => v).OrderBy(v => v).ToList();
-                businessText = $"business premises: {businessTargets.Count} full streets of them with {businessUnits} units; " +
+                businessText = $"business premises: {businessTargets.Count} full streets of them{(fullBusinessStreets > businessTargets.Count ? $" looked at of {fullBusinessStreets}" : "")}, {businessUnits} units in all; " +
                     (all.Count == 0 ? "no company looking for premises bids for any; "
                                     : $"{businessBidders} companies looking for premises bid, on {businessBids!.Count} of them, from {all[0]:F2} to {all[all.Count - 1]:F2} times the rent there, each set against one unit; ");
             }

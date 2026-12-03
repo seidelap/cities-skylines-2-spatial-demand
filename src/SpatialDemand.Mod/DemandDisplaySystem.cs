@@ -85,6 +85,13 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate()
         {
+            long started = Timing.Start();
+            try { Work(); }
+            finally { Timing.Stop("demand display watcher", started); }
+        }
+
+        private void Work()
+        {
             if (!display.On || !evaluator.AnyDefinitions) return;
             try
             {

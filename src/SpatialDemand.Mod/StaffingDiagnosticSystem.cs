@@ -48,6 +48,13 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate()
         {
+            long started = Timing.Start();
+            try { Work(); }
+            finally { Timing.Stop("staffing diagnostic", started); }
+        }
+
+        private void Work()
+        {
             if (stopped || Mod.Settings?.PredictionCheck != DiagnosticMode.Observe) return;
             uint frame = simulation.frameIndex;
             if (lastLog != uint.MaxValue && unchecked(frame - lastLog) < 65536) return;

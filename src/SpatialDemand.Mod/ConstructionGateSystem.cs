@@ -51,6 +51,16 @@ namespace SpatialDemand.Mod
 
         protected override void ForgetCity() { ForcedBatch = false; }
 
+        // The spawner's proposals are created at the end of the frame it ran in, so a
+        // batch made past the demand bars is in front of this update or was never made.
+        // The flag therefore lasts one update. Left set, it would mark as forced, and
+        // after Apply was switched off delete, the next batch the game proposes itself.
+        protected override void OnUpdate()
+        {
+            base.OnUpdate();
+            ForcedBatch = false;
+        }
+
         public override void Maintain()
         {
             // A batch proposed past the demand bars must never leak if Apply was switched off
@@ -59,7 +69,7 @@ namespace SpatialDemand.Mod
             {
                 EntityManager.CompleteAllTrackedJobs();
                 var roots = evaluator.Projects();
-                if (roots.Count > 0) { Remove(roots); ForcedBatch = false; Mod.Log.Info($"construction discarded {roots.Count} proposal(s) made past the demand bars after Apply was switched off"); }
+                if (roots.Count > 0) { Remove(roots); Mod.Log.Info($"construction discarded {roots.Count} proposal(s) made past the demand bars after Apply was switched off"); }
             }
         }
 
@@ -70,7 +80,6 @@ namespace SpatialDemand.Mod
             var roots = evaluator.Projects();
             if (roots.Count == 0) { Summary(); return; }
             bool forced = ForcedBatch;
-            ForcedBatch = false;
             var judgements = evaluator.Judge(roots, 8);
             var rejectedNow = new List<Entity>();
             foreach (var j in judgements)

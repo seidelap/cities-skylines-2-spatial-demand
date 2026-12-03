@@ -43,7 +43,8 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<Game.Economy.Resource, int> turnedAway = new Dictionary<Game.Economy.Resource, int>();
         private string nearest = "";
         private double nearestLeft = double.NegativeInfinity;
-        private uint lastSummary, lastNoneCommercial, lastNoneIndustrial;
+        private MarketLandValueSystem landValue = null!;
+        private uint lastSummary, lastNoneCommercial, lastNoneIndustrial, lastHeldCommercial, lastHeldIndustrial;
         private bool industrialStopped;
 
         protected override string CapabilityName => "business-sites";
@@ -57,17 +58,18 @@ namespace SpatialDemand.Mod
             check = World.GetOrCreateSystemManaged<PredictionCheckSystem>();
             processing = World.GetOrCreateSystemManaged<PropertyProcessingSystem>();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+            landValue = World.GetOrCreateSystemManaged<MarketLandValueSystem>();
             RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()));
         }
 
         // Nothing to undo: the game's own search takes over. Pending receipts are still
         // checked by Maintain.
-        public override void Release() { ReleaseHeld("the capability left Apply"); }
+        public override void Release() { ReleaseHeld("the capability left Apply"); market.SkipIdleIndustry(CapabilityName, false); }
         protected override void ForgetCity() { pending.Clear(); market.Held.Clear(); turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity; }
 
-        // Waiting only makes sense while rents can fall to meet the company.
-        private static bool HoldWanted =>
-            BusinessBook.ByProfit && (Mod.Settings?.MarketLandValue ?? CapabilityMode.Off) == CapabilityMode.Apply;
+        // Waiting only makes sense while rents can fall to meet the company: while
+        // market land value is acting, not merely set to.
+        private bool HoldWanted => BusinessBook.ByProfit && landValue.Applied;
 
         private void ReleaseHeld(string why)
         {
@@ -81,6 +83,11 @@ namespace SpatialDemand.Mod
 
         public override void Maintain()
         {
+            // While rent requests are submitted or awaited, the game's industrial
+            // search must leave alone the companies they are for.
+            bool awaited = false;
+            foreach (var p in pending.Values) if (p.Applied) { awaited = true; break; }
+            market.SkipIdleIndustry(CapabilityName, Mode == CapabilityMode.Apply || awaited);
             if (market.Held.Count > 0 && !(Mode == CapabilityMode.Apply && HoldWanted))
                 ReleaseHeld("turning away needs business sites, quotes by the game's accounts and market land value all applied");
             if (pending.Count == 0) return;
@@ -122,8 +129,10 @@ namespace SpatialDemand.Mod
         // Called by the industrial pass system, just before the game's industrial search.
         internal void RunIndustrialPass()
         {
-            if (Mode == CapabilityMode.Off || industrialStopped) return;
-            try { Pass(Mode == CapabilityMode.Apply, commercial: false); }
+            // The setting is read again here: this runs on another frame than the
+            // capability's own update, which is where a change of setting is acted on.
+            if (Mode == CapabilityMode.Off || RequestedMode == CapabilityMode.Off || industrialStopped) return;
+            try { Pass(Mode == CapabilityMode.Apply && RequestedMode == CapabilityMode.Apply, commercial: false); }
             catch (Exception error)
             {
                 // Like a fault in the capability itself: stop for the session, say so once.
@@ -141,13 +150,25 @@ namespace SpatialDemand.Mod
             uint frame = simulation.frameIndex;
             float radius = Mod.Settings?.NearbyRadiusMetres ?? 500;
             var view = market.Build(frame, radius, economy);
-            var seekers = view.Seekers.Where(s => s.Commercial == commercial && !pending.ContainsKey(s.Company)).ToList();
+            // A company being kept waiting is quoted again every 256 frames rather
+            // than at every pass: what it is waiting for, rents that fall, moves once a
+            // day. In between it only has to be kept out of the game's search.
+            bool hold = apply && HoldWanted;
+            ref uint lastHeld = ref (commercial ? ref lastHeldCommercial : ref lastHeldIndustrial);
+            bool quoteHeld = !hold || unchecked(frame - lastHeld) >= 256;
+            if (quoteHeld) lastHeld = frame;
+            else
+                foreach (var held in market.Held)
+                    if (held.Value.Commercial == commercial && em.HasComponent<PropertySeeker>(held.Key) && em.IsComponentEnabled<PropertySeeker>(held.Key))
+                        em.SetComponentEnabled<PropertySeeker>(held.Key, false);
+            var seekers = view.Seekers.Where(s => s.Commercial == commercial && !pending.ContainsKey(s.Company) && (quoteHeld || !market.Held.ContainsKey(s.Company))).ToList();
             if (seekers.Count == 0) { Summary(); return; }
             // With no premises free there is nothing to quote, but waiting companies
             // still have to be kept out of the game's search below.
             if (view.Free.Count == 0 && !(apply && HoldWanted)) { Summary(); return; }
             var margins = new double[seekers.Count, view.Free.Count];
             var quotes = new Dictionary<(int, int), BusinessBook.Explained>();
+            var quoted = new bool[seekers.Count];
             for (int c = 0; c < seekers.Count; c++)
                 for (int s = 0; s < view.Free.Count; s++)
                 {
@@ -157,6 +178,7 @@ namespace SpatialDemand.Mod
                     if (!market.TryQuote(view, seekers[c], site.Place, out var q)) continue;
                     margins[c, s] = q.Decision;
                     quotes[(c, s)] = q;
+                    quoted[c] = true;
                 }
             int cap = Math.Max(1, Mod.Settings?.BusinessPlacementsPerPass ?? 4);
             var placements = SiteMatching.Assign(margins, cap);
@@ -188,13 +210,27 @@ namespace SpatialDemand.Mod
                 }
                 pending[seeker.Company] = new Pending { Site = site.Building, Frame = frame, Applied = apply, Margin = p.Margin };
             }
-            if (apply && HoldWanted)
+            if (hold)
             {
                 var placed = new HashSet<int>(placements.Select(p => p.Company));
                 for (int c = 0; c < seekers.Count; c++)
                 {
                     var seeker = seekers[c];
                     if (placed.Contains(c) || !em.HasComponent<PropertySeeker>(seeker.Company)) continue;
+                    // Only a company the mod could judge and found no site that pays for
+                    // is kept waiting. One it has no quote for (no company of its kind
+                    // has premises yet to go by, or no free premises suit it), or one a
+                    // free signature building would suit, is left to the game's search.
+                    bool forTheGame = !quoted[c];
+                    if (!forTheGame)
+                        foreach (var signature in view.FreeSignature)
+                            if (BusinessSiteMarket.Allows(signature, seeker)) { forTheGame = true; break; }
+                    if (forTheGame)
+                    {
+                        if (market.Held.Remove(seeker.Company) && !em.IsComponentEnabled<PropertySeeker>(seeker.Company))
+                            em.SetComponentEnabled<PropertySeeker>(seeker.Company, true);
+                        continue;
+                    }
                     // Any site that pays would have been taken above, unless the pass was
                     // full; either way the game's search must not place it at a loss. The
                     // game's own company update switches a waiting company's search back
@@ -262,6 +298,11 @@ namespace SpatialDemand.Mod
             base.OnCreate();
             capability = World.GetOrCreateSystemManaged<BusinessSitesSystem>();
         }
-        protected override void OnUpdate() => capability.RunIndustrialPass();
+        protected override void OnUpdate()
+        {
+            long started = Timing.Start();
+            capability.RunIndustrialPass();
+            Timing.Stop("business-sites industrial pass", started);
+        }
     }
 }

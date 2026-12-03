@@ -52,6 +52,20 @@ namespace SpatialDemand.Mod
         // on the same lot is judged once and the answer reused for a while.
         private readonly Dictionary<(int, int, Entity), (uint frame, Judgement j)> recent = new Dictionary<(int, int, Entity), (uint, Judgement)>();
         public long Reused { get; private set; }
+        // The two markets as last read, kept for a short while: reading them takes time
+        // in proportion to the city, and proposals can come every 16 frames. Either is
+        // read again at once after a building of its kind is let through, so that the
+        // next proposal counts that building as competition.
+        private HousingProjection.View? homesView;
+        private BusinessSiteMarket.View? premisesView;
+        private uint homesViewFrame, premisesViewFrame;
+        private const uint HomesViewFrames = 256, PremisesViewFrames = 64;
+        // Road segments by map square, for finding the one nearest a proposal.
+        private Dictionary<(int, int), List<int>>? edgeSquares;
+        private Entity[] edgeEntities = System.Array.Empty<Entity>();
+        private Colossal.Mathematics.Bezier4x3[] edgeCurves = System.Array.Empty<Colossal.Mathematics.Bezier4x3>();
+        private uint edgeFrame;
+        private const float EdgeSquare = 256f, EdgeReach = 120f;
 
         protected override void OnCreate()
         {
@@ -79,6 +93,75 @@ namespace SpatialDemand.Mod
         {
             base.OnGamePreload(purpose, mode);
             cache.Clear(); recent.Clear(); cacheFrame = uint.MaxValue; sitesFrame = uint.MaxValue;
+            homesView = null; premisesView = null; edgeSquares = null;
+        }
+
+        private HousingProjection.View? HomesView(EconomyParameterData economy, uint frame)
+        {
+            if (homesView == null || unchecked(frame - homesViewFrame) >= HomesViewFrames)
+            {
+                homesView = housing.Build(economy);
+                homesViewFrame = frame;
+            }
+            return homesView;
+        }
+
+        private BusinessSiteMarket.View PremisesView(EconomyParameterData economy, uint frame)
+        {
+            if (premisesView == null || unchecked(frame - premisesViewFrame) >= PremisesViewFrames)
+            {
+                premisesView = business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+                premisesViewFrame = frame;
+            }
+            return premisesView;
+        }
+
+        private void ReadEdges(uint frame)
+        {
+            using var entities = edges.ToEntityArray(Allocator.Temp);
+            using var curves = edges.ToComponentDataArray<Curve>(Allocator.Temp);
+            edgeEntities = entities.ToArray();
+            edgeCurves = new Colossal.Mathematics.Bezier4x3[curves.Length];
+            edgeSquares = new Dictionary<(int, int), List<int>>();
+            for (int i = 0; i < curves.Length; i++)
+            {
+                var b = curves[i].m_Bezier;
+                edgeCurves[i] = b;
+                float minX = math.min(math.min(b.a.x, b.b.x), math.min(b.c.x, b.d.x)) - EdgeReach, maxX = math.max(math.max(b.a.x, b.b.x), math.max(b.c.x, b.d.x)) + EdgeReach;
+                float minZ = math.min(math.min(b.a.z, b.b.z), math.min(b.c.z, b.d.z)) - EdgeReach, maxZ = math.max(math.max(b.a.z, b.b.z), math.max(b.c.z, b.d.z)) + EdgeReach;
+                for (int x = (int)math.floor(minX / EdgeSquare); x <= (int)math.floor(maxX / EdgeSquare); x++)
+                    for (int z = (int)math.floor(minZ / EdgeSquare); z <= (int)math.floor(maxZ / EdgeSquare); z++)
+                    {
+                        if (!edgeSquares.TryGetValue((x, z), out var list)) edgeSquares[(x, z)] = list = new List<int>();
+                        list.Add(i);
+                    }
+            }
+            edgeFrame = frame;
+        }
+
+        // The road segment nearest a point, with the curve position along it. The
+        // segments are read every 512 frames, and again at once where none is found,
+        // which is what a lot on a road just built looks like.
+        private Entity NearestEdge(float3 position, uint frame, out float curvePosition)
+        {
+            var em = EntityManager;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (edgeSquares == null || unchecked(frame - edgeFrame) >= 512 || attempt == 1) ReadEdges(frame);
+                curvePosition = 0;
+                Entity best = Entity.Null;
+                float bestDistance = EdgeReach;
+                if (edgeSquares!.TryGetValue(((int)math.floor(position.x / EdgeSquare), (int)math.floor(position.z / EdgeSquare)), out var near))
+                    foreach (int i in near)
+                    {
+                        float d = Colossal.Mathematics.MathUtils.Distance(edgeCurves[i].xz, position.xz, out float t);
+                        if (d >= bestDistance || !em.Exists(edgeEntities[i]) || em.HasComponent<Deleted>(edgeEntities[i])) continue;
+                        bestDistance = d; best = edgeEntities[i]; curvePosition = t;
+                    }
+                if (best != Entity.Null || edgeFrame == frame) return best;
+            }
+            curvePosition = 0;
+            return Entity.Null;
         }
 
         private static readonly SiteUse[] Uses = { SiteUse.Residential, SiteUse.Commercial, SiteUse.Industrial, SiteUse.Office };
@@ -91,7 +174,7 @@ namespace SpatialDemand.Mod
         {
             j.RentToCover = j.FloorRent;
             if (j.Edge == Entity.Null) return;
-            if ((Mod.Settings?.MarketLandValue ?? CapabilityMode.Off) != CapabilityMode.Apply)
+            if (World.GetExistingSystemManaged<MarketLandValueSystem>()?.Applied != true)
             {
                 // Without market land value nothing brings a street's value down to meet
                 // an empty building: it is charged the rent the game sets there.
@@ -100,7 +183,8 @@ namespace SpatialDemand.Mod
                     GameReads.RentPerUnit(EntityManager, j.Prefab, GameReads.LandValueOf(EntityManager, j.Edge), economy), true);
                 return;
             }
-            if (sitesFrame == uint.MaxValue || unchecked(frame - sitesFrame) >= 256) { siteRecords.Refresh(); sitesFrame = frame; }
+            // As often as the company records are read: less often in a large city.
+            if (sitesFrame == uint.MaxValue || unchecked(frame - sitesFrame) >= business.Book.RefreshInterval) { siteRecords.Refresh(); sitesFrame = frame; }
             foreach (var use in Uses)
                 if (siteRecords.Records.TryGetValue((j.Edge, use), out var there) && there.Occupied > 0)
                     j.HeldByOtherUse = true;
@@ -169,8 +253,6 @@ namespace SpatialDemand.Mod
             }
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
             double floor = FloorLandValue();
-            HousingProjection.View? homes = null;
-            BusinessSiteMarket.View? premises = null;
             var result = new List<Judgement>();
             foreach (var root in roots)
             {
@@ -195,7 +277,7 @@ namespace SpatialDemand.Mod
                     continue;
                 }
                 var property = em.GetComponentData<BuildingPropertyData>(prefab);
-                var edge = GameReads.NearestEdge(em, edges, position, out float t);
+                var edge = NearestEdge(position, frame, out float t);
                 var j = new Judgement
                 {
                     Definition = root, Prefab = prefab, Edge = edge, Position = position, Kind = KindOf(em, prefab),
@@ -206,7 +288,7 @@ namespace SpatialDemand.Mod
                 if (homesHere > 0)
                 {
                     j.Units = homesHere;
-                    homes ??= housing.Build(economy);
+                    var homes = HomesView(economy, frame);
                     if (homes == null) { j.Reason = "score-inputs-not-ready"; j.Build = true; }
                     else
                     {
@@ -221,8 +303,12 @@ namespace SpatialDemand.Mod
                 else
                 {
                     j.Units = 1;
-                    premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
-                    j.FillPrice = business.FillPrice(premises, new BusinessBook.Place { X = position.x, Z = position.z, BuildingPrefab = prefab, Edge = edge, CurvePos = t },
+                    var premises = PremisesView(economy, frame);
+                    // A business is judged by how its kind does in the city. Before the
+                    // city has one company of the sector with a day's figures there is
+                    // nothing to judge by, and the game decides.
+                    if (!business.Book.HasProfile(j.Kind == "commercial")) { j.Reason = "no-company-of-this-kind-yet"; j.Build = true; }
+                    else j.FillPrice = business.FillPrice(premises, new BusinessBook.Place { X = position.x, Z = position.z, BuildingPrefab = prefab, Edge = edge, CurvePos = t },
                         property, Entity.Null, out j.Bidders);
                 }
                 if (j.Reason.Length == 0)
@@ -231,6 +317,7 @@ namespace SpatialDemand.Mod
                     if ((j.HeldByOtherUse || j.GameSetsRent) && reason == "fills-below-floor") reason = "fills-below-the-street's-rent";
                     j.Build = build; j.Margin = margin; j.Reason = reason;
                 }
+                if (j.Build) { if (homesHere > 0) homesView = null; else premisesView = null; }
                 cache[root] = j;
                 recent[key] = (frame, j);
                 result.Add(j);

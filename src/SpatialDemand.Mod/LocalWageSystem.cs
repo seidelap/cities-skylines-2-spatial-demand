@@ -68,6 +68,7 @@ namespace SpatialDemand.Mod
         public override void Release() { premiums.Clear(); lastCheck = uint.MaxValue; }
         protected override void ForgetCity() { premiums.Clear(); lastCheck = uint.MaxValue; }
         public override void Maintain() { }
+        protected override void SwitchedOff() => ForgetCity();
 
         public void SetDefaults(Context context) => premiums.Clear();
 
@@ -85,6 +86,7 @@ namespace SpatialDemand.Mod
         {
             premiums.Clear();
             reader.Read(out int format);
+            if (!KnownFormat(CapabilityName, format, SaveFormat)) return;
             reader.Read(out uint last);
             reader.Read(out int count);
             for (int i = 0; i < count; i++)
