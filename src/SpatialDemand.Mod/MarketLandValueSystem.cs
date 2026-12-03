@@ -442,6 +442,13 @@ namespace SpatialDemand.Mod
                     ? $"no household bids for a home on any of {homeTargets.Count} full home streets; "
                     : $"{all.Count} households bid for a home on {homeBids.Count} of {homeTargets.Count} full home streets, {homeBids.Values.Max(v => v.Count)} on the one with most; " +
                       $"bids from {all[0]:F2} to {all[all.Count - 1]:F2} times the rent there, middle {all[all.Count / 2]:F2}; ";
+                if (all.Count > 0)
+                {
+                    // The street most households bid for, to follow from check to check.
+                    var most = homeBids.OrderByDescending(kv => kv.Value.Count).First();
+                    if (streets.TryGetValue(most.Key, out var favoured) && units.TryGetValue(most.Key, out var there))
+                        homeBidsText += $"the street with most (segment {most.Key.Index}) has {there.Units[0]} homes, land value {favoured.Value:F1} after this check, its bids from {most.Value[most.Value.Count - 1]:F2} to {most.Value[0]:F2} times the rent; ";
+                }
             }
             // Beside the game's own value, for the log.
             double gameSum = 0, marketSum = 0; int n2 = 0;
