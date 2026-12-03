@@ -267,6 +267,10 @@ namespace SpatialDemand.Mod
             return offers.Count > 0 ? offers[0] : (double?)null;
         }
 
+        // The game's quality figures for a building's homes, for scoring it for a household.
+        public HomeScoreAdapter.OptionQuality QualityOf(Entity building) =>
+            adapter.Quality(building, EntityManager.GetComponentData<PrefabRef>(building).m_Prefab, EntityManager.GetComponentData<Building>(building));
+
         // What each recent seeker would offer for one more home like an existing
         // building, highest first.
         public List<double> OneMoreOffers(View view, Entity like)

@@ -545,6 +545,94 @@ namespace SpatialDemand.Mod
 
         // The move-in projection's pick of which free homes get taken, against where
         // households then moved in.
+        // For reading only: the rent at which each occupied building would fill if its
+        // homes were let afresh to the households living there and the recent seekers,
+        // each offering by the same valuation; which is how a proposed building is
+        // judged. Worked out twice: with a household that has no other home comparing
+        // against the typical home at the typical cost (as the mod does now), and
+        // against the typical home at the spare income where the game's wellbeing from
+        // it is neither good nor bad, which does not move when rents do.
+        private void FillRents(HousingProjection.View view, EconomyParameterData economy)
+        {
+            if (!view.Typical.HasValue) return;
+            var em = EntityManager;
+            var typical = view.Typical.Value;
+            view.Outcomes ??= HomeMarket.Settle(view.Seekers, view.Options, view.Score);
+            view.References ??= HomeMarket.References(view.Seekers, view.Outcomes, view.Valuation, view.Typical);
+            var workers = GetComponentLookup<Worker>(true);
+            var citizens = GetComponentLookup<Citizen>(true);
+            var health = GetComponentLookup<HealthProblem>(true);
+            var students = GetComponentLookup<Game.Citizens.Student>(true);
+            var rates = taxes.GetTaxRates();
+            var rents = new List<double>(); var going = new List<double>(); var neutral = new List<double>();
+            var sitting = new List<double>(); var sittingNeutral = new List<double>();
+            int looked = 0, goingAbove = 0, neutralAbove = 0, goingNone = 0, neutralNone = 0;
+            using (var all = households.ToEntityArray(Allocator.Temp))
+            {
+                var seen = new HashSet<Entity>();
+                foreach (var household in all)
+                {
+                    if (looked >= 60) break;
+                    var home = em.GetComponentData<PropertyRenter>(household).m_Property;
+                    if (home == Entity.Null || !em.HasComponent<ResidentialProperty>(home) || !em.HasComponent<Building>(home) || !em.HasBuffer<Renter>(home) || !seen.Add(home)) continue;
+                    var prefab = em.GetComponentData<PrefabRef>(home).m_Prefab;
+                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                    int homes = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential);
+                    if (homes <= 0) continue;
+                    looked++;
+                    var quality = housing.QualityOf(home);
+                    double bills = costs.HomeBills(home, prefab, economy);
+                    var a = new List<double>(); var b = new List<double>();
+                    double rent = 0;
+                    foreach (var r in em.GetBuffer<Renter>(home, true))
+                    {
+                        if (!em.HasComponent<Household>(r.m_Renter) || !em.HasBuffer<HouseholdCitizen>(r.m_Renter)) continue;
+                        var members = em.GetBuffer<HouseholdCitizen>(r.m_Renter, true);
+                        if (members.Length == 0) continue;
+                        if (em.HasComponent<PropertyRenter>(r.m_Renter)) rent = em.GetComponentData<PropertyRenter>(r.m_Renter).m_Rent;
+                        // A supported household keeps its home whatever the rent.
+                        if (CitizenUtils.IsHouseholdNeedSupport(members, ref citizens, ref students)) { homes--; continue; }
+                        int children = 0, happy = 0;
+                        for (int m = 0; m < members.Length; m++)
+                        {
+                            if (!citizens.HasComponent(members[m].m_Citizen)) continue;
+                            var c = citizens[members[m].m_Citizen];
+                            happy += c.Happiness;
+                            if (c.GetAge() == CitizenAge.Child) children++;
+                        }
+                        var tenant = new HomeSeeker { Income = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates), Size = members.Length };
+                        double score = HomeScoreAdapter.Score(quality, members.Length, children, happy / members.Length);
+                        double most = Math.Max(1, tenant.Income);
+                        double x = view.Valuation.Bid(tenant, score, bills, view.Valuation.Total(tenant, typical.Score, typical.Cost), most) ?? 0;
+                        double y = view.Valuation.Bid(tenant, score, bills, typical.Score, most) ?? 0;
+                        a.Add(x); b.Add(y); sitting.Add(x); sittingNeutral.Add(y);
+                    }
+                    for (int h = 0; h < view.Seekers.Count; h++)
+                    {
+                        var s = view.Households[h];
+                        double score = HomeScoreAdapter.Score(quality, s.Size, s.Children, s.Happiness);
+                        if (!(score > view.Outcomes[h].Score)) continue;
+                        double most = Math.Max(1, view.Seekers[h].Income);
+                        a.Add(view.Valuation.Bid(view.Seekers[h], score, bills, view.References[h], most) ?? 0);
+                        b.Add(view.Valuation.Bid(view.Seekers[h], score, bills, view.Outcomes[h].Housed ? view.References[h] : typical.Score, most) ?? 0);
+                    }
+                    a.Sort((p, q) => q.CompareTo(p)); b.Sort((p, q) => q.CompareTo(p));
+                    // The highest rent at which all its homes are taken: the offer of the last household needed.
+                    double fillA = homes >= 1 && a.Count >= homes ? a[homes - 1] : 0, fillB = homes >= 1 && b.Count >= homes ? b[homes - 1] : 0;
+                    rents.Add(rent); going.Add(fillA); neutral.Add(fillB);
+                    if (fillA > rent) goingAbove++; if (fillB > rent) neutralAbove++;
+                    if (!(fillA > 0)) goingNone++; if (!(fillB > 0)) neutralNone++;
+                }
+            }
+            if (looked == 0) return;
+            static double Mid(List<double> v) { v.Sort(); return v.Count > 0 ? v[v.Count / 2] : 0; }
+            static double At(List<double> v, double share) { v.Sort(); return v.Count > 0 ? v[Math.Min(v.Count - 1, (int)(v.Count * share))] : 0; }
+            Mod.Log.Info($"prediction-check fill rents (for reading only): {looked} occupied buildings let afresh to their tenants and the recent seekers; rent paid, middle building {Mid(rents):F0}; " +
+                         $"comparing against the going rate: fills at {Mid(going):F0} in the middle building (a quarter below {At(going, 0.25):F0}, a quarter above {At(going, 0.75):F0}), above the rent paid in {goingAbove}, would not fill at any rent in {goingNone}; " +
+                         $"comparing against neutral wellbeing: fills at {Mid(neutral):F0} (a quarter below {At(neutral, 0.25):F0}, a quarter above {At(neutral, 0.75):F0}), above the rent paid in {neutralAbove}, would not fill at any rent in {neutralNone}; " +
+                         $"what the {sitting.Count} sitting tenants would offer for their own homes: against the going rate middle {Mid(sitting):F0}, against neutral wellbeing middle {Mid(sittingNeutral):F0} (a quarter below {At(sittingNeutral, 0.25):F0}, a quarter above {At(sittingNeutral, 0.75):F0})");
+        }
+
         // How the offers for one more home spread, beside the rent paid: for each of up
         // to 60 occupied buildings, every recent seeker's offer for a home like it. The
         // land value rule uses the highest; this shows how far that is from the rest.
@@ -626,6 +714,7 @@ namespace SpatialDemand.Mod
                                    (offers.Count > 0 ? $"{offers.Count} seekers would pay, rent and bills together, from {offers[0]:F0} to {offers[offers.Count - 1]:F0}, middle {offers[offers.Count / 2]:F0}" : "no seeker would offer anything")
                                  : "no resident's home to compare with"));
                 OfferSpread(view);
+                FillRents(view, economy);
             }
             if (view.Seekers.Count == 0 || view.Options.Count == 0) return;
             var taken = HomeMarket.Project(view.Seekers, view.Options, view.Score);
