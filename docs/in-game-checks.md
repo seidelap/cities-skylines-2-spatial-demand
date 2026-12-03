@@ -465,6 +465,35 @@ quarters of a game day over two sessions.
 - **Not checked:** a city with free homes or with land to build on, which is where
   this valuation would set rents; homes taken against the projection.
 
+## Version 0.14 — one bid per household, each bid against one home
+
+Results, 3 December 2026, game 1.7.0f1, the same city, everything on Apply, one game
+day (16 land value checks). The city still has no free home and nothing to build on.
+
+- **Build:** 0 warnings and 0 errors; 103 of 103 core tests passed.
+- **Bids gather on a few streets.** At each check 146 to 194 households bid, on 3 to
+  7 of the 19 or 20 full home streets, with 70 to 100 of them on one street. In
+  0.13.1 every seeker bid on every street.
+- **The climb is slower and narrower.**
+  - Average pull on built streets: +0.04 to +0.26, against +0.66 to +0.76 in 0.13.1.
+  - Home rents: 16,637 to 18,906 a day over the day, 14%, against 23% in half a day.
+  - The typical home's cost held at 370 to 372 a day; in 0.13.1 it rose with rents.
+  - Average land value on built streets: 59.3 to 70.1. That counts streets of
+    business premises, which the change does not touch; industry's rent rose from
+    about 82,000 to 125,000 a day over the day, not looked into.
+- **The favoured streets are still far below their bids.** Bids ran from just over
+  the rent to 39 times it, middle 7 to 12 times; the highest fell to 23 times as that
+  street stepped up. By the game's own numbers a better home is worth far more
+  than rents are: residents' homes span about 170 score points, 17 points of
+  wellbeing, which the game's curve prices at several hundred a day for each person,
+  against rents of 60 to 100. So the best streets would go to the highest land value
+  allowed one after another, which the run was too short to show.
+- **Businesses, predicted against measured at one day,** stock counted: shops revenue
+  101%, inputs 91%, other costs 96%; industry revenue 107%, inputs 70%, other costs
+  85%; offices revenue 102%, other costs 90%.
+- **Not checked:** the preference against moving on its own; a city with free homes
+  or land to build on; how far a favoured street climbs before its bids stop.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
