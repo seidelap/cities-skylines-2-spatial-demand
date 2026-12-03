@@ -58,9 +58,9 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
 
             var s = Settings;
-            Log.Info($"Spatial Demand 0.14.3: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+            Log.Info($"Spatial Demand 0.15.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
-                     $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages}, staffing in quotes {s.StaffingInQuotes}, quotes by the game's accounts {s.LedgerQuotes}, local demand view {s.LocalDemandView}, site records {s.SiteRecords}, prediction check {s.PredictionCheck}.");
+                     $"company entry {s.CompanyEntry}, trade prices {s.TradePrices}, local wages {s.LocalWages} (experimental), local demand view {s.LocalDemandView}, site records {s.SiteRecords}, prediction check {s.PredictionCheck}.");
         }
 
         public void OnDispose()

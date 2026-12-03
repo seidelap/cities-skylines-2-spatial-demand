@@ -48,7 +48,7 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate()
         {
-            if (stopped || BusinessBook.StaffingMode == CapabilityMode.Off) return;
+            if (stopped || Mod.Settings?.PredictionCheck != DiagnosticMode.Observe) return;
             uint frame = simulation.frameIndex;
             if (lastLog != uint.MaxValue && unchecked(frame - lastLog) < 65536) return;
             lastLog = frame;

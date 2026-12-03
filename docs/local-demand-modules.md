@@ -32,6 +32,9 @@ from the source snapshot in [references](references.md), not the current game.
 - **Version 0.14 has each household bid for one home only, sets each bid against
   one home on the street, and adds a preference against moving.** See "Built in
   0.14" below.
+- **Version 0.15 settles the settings:** five capability switches, quotes always by
+  the game's accounts, and two faults in how settings combine fixed. See "Built in
+  0.15" below.
 - **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
   source. Systems live for the whole game session, so every capability and service
   now forgets the loaded city before another save loads. See
@@ -389,6 +392,29 @@ move it. What a home is worth to a household is as in 0.13.
 - **Unchanged:** an empty home pulls its street down in full; a tenant pulls it down
   only when income less bills no longer covers the rent; a proposed building is
   judged by the rent at which all its homes would be taken.
+
+### Built in 0.15
+
+No new capability. This settles which switches there are and fixes two faults in
+how they combine.
+
+- **Five capability switches,** each Off, Observe or Apply, on the first settings
+  tab: business sites, market land value, construction, company entry and trade
+  prices; with the two displays beside them.
+- **Quotes always follow the game's accounts and project staffing.** Both were
+  switches while they were checked against the game. With accounts off, a business
+  tenant never pulled its street down, bids went by how its kind was doing and
+  ratcheted, and turning on the prediction check changed what was decided.
+- **Construction without market land value** compares a proposal's fill price with
+  the rent the game sets on that street. Before, it compared with the rent on
+  floor-value land, which only market land value ever brings a street down to.
+- **Local wages is marked experimental** and moved to the second tab. On Apply the
+  premium draws nobody, since the game's job search does not look at pay.
+- **The second tab** holds the numbers that tune each capability, local wages, and
+  the two diagnostics.
+- **Construction just after a load.** Proposals are judged on the seekers recorded
+  so far, however few. Before, with fewer than 20 recorded, every proposal was let
+  through; after a load that built 21 buildings and left about 500 homes empty.
 
 ## Downstream effects of each thing the mod writes
 

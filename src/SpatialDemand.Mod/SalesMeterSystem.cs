@@ -41,7 +41,11 @@ namespace SpatialDemand.Mod
         private SimulationSystem simulation = null!;
         private readonly Dictionary<Entity, Meter> meters = new Dictionary<Entity, Meter>();
 
-        private static bool Wanted => BusinessBook.LedgerMode != CapabilityMode.Off || Mod.Settings?.PredictionCheck == DiagnosticMode.Observe;
+        // Quotes need each shop's units sold wherever a capability reads them.
+        private static bool Wanted => Mod.Settings != null &&
+            (Mod.Settings.BusinessSites != CapabilityMode.Off || Mod.Settings.MarketLandValue != CapabilityMode.Off ||
+             Mod.Settings.Construction != CapabilityMode.Off || Mod.Settings.CompanyEntry != CapabilityMode.Off ||
+             Mod.Settings.PredictionCheck == DiagnosticMode.Observe);
 
         public override int GetUpdateInterval(SystemUpdatePhase phase) => Every;
 

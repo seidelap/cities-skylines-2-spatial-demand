@@ -164,15 +164,15 @@ namespace SpatialDemand.Mod
             staffingReady = false; ledgerReady = false;
         }
 
-        // Whether quotes use the staffing projection.
-        public static CapabilityMode StaffingMode => Mod.Settings?.StaffingInQuotes ?? CapabilityMode.Off;
-        // Whether quotes follow the game's accounts. The prediction check needs the
-        // same figures, so it turns the reading on without changing any quote.
-        public static CapabilityMode LedgerMode => Mod.Settings?.LedgerQuotes ?? CapabilityMode.Off;
-        // With quotes that follow the game's accounts the money is real, so decisions go
-        // by what a business would have left, not by how its kind is doing.
-        public static bool ByProfit => LedgerMode == CapabilityMode.Apply;
-        private static bool LedgerWanted => LedgerMode != CapabilityMode.Off || Mod.Settings?.PredictionCheck == DiagnosticMode.Observe;
+        // Quotes always use the staffing projection and follow the game's accounts.
+        // Both were settings while they were being checked against the game; with
+        // either off, rents and placements went by figures that are not money.
+        public static CapabilityMode StaffingMode => CapabilityMode.Apply;
+        public static CapabilityMode LedgerMode => CapabilityMode.Apply;
+        // The money is real, so decisions go by what a business would have left, not
+        // by how its kind is doing.
+        public static bool ByProfit => true;
+        private static bool LedgerWanted => true;
         public LabourMarket Labour => labour;
         public EconomyParameterData Economy => economy;
         public bool StaffingReady => staffingReady;

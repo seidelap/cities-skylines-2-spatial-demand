@@ -33,6 +33,8 @@ namespace SpatialDemand.Mod
             // as it stands where tenants already on the street hold its value up.
             public double RentToCover;
             public bool HeldByOtherUse;
+            // Market land value is not applied, so the game sets the rent on the street.
+            public bool GameSetsRent;
             public bool Build, Repeat;
             public string Reason = "";
         }
@@ -43,7 +45,6 @@ namespace SpatialDemand.Mod
         private BusinessSiteMarket business = null!;
         private SiteRecordsSystem siteRecords = null!;
         private uint sitesFrame = uint.MaxValue;
-        private const int MinimumSeekers = 20;
         private const uint RememberFrames = 2048;
         private readonly Dictionary<Entity, Judgement> cache = new Dictionary<Entity, Judgement>();
         private uint cacheFrame = uint.MaxValue;
@@ -89,7 +90,16 @@ namespace SpatialDemand.Mod
         private void RentToCover(Judgement j, EconomyParameterData economy, uint frame)
         {
             j.RentToCover = j.FloorRent;
-            if ((Mod.Settings?.MarketLandValue ?? CapabilityMode.Off) != CapabilityMode.Apply || j.Edge == Entity.Null) return;
+            if (j.Edge == Entity.Null) return;
+            if ((Mod.Settings?.MarketLandValue ?? CapabilityMode.Off) != CapabilityMode.Apply)
+            {
+                // Without market land value nothing brings a street's value down to meet
+                // an empty building: it is charged the rent the game sets there.
+                j.GameSetsRent = true;
+                j.RentToCover = ConstructionGate.RentToCover(j.FloorRent,
+                    GameReads.RentPerUnit(EntityManager, j.Prefab, GameReads.LandValueOf(EntityManager, j.Edge), economy), true);
+                return;
+            }
             if (sitesFrame == uint.MaxValue || unchecked(frame - sitesFrame) >= 256) { siteRecords.Refresh(); sitesFrame = frame; }
             foreach (var use in Uses)
                 if (siteRecords.Records.TryGetValue((j.Edge, use), out var there) && there.Occupied > 0)
@@ -198,15 +208,12 @@ namespace SpatialDemand.Mod
                     j.Units = homesHere;
                     homes ??= housing.Build(economy);
                     if (homes == null) { j.Reason = "score-inputs-not-ready"; j.Build = true; }
-                    else if (homes.Seekers.Count < MinimumSeekers)
-                    {
-                        // Just after loading too few seekers have been recorded to judge;
-                        // with too little evidence either way, the game decides.
-                        j.Bidders = homes.Seekers.Count;
-                        j.Reason = "too-few-seekers-recorded"; j.Build = true;
-                    }
                     else
                     {
+                        // Judged on the seekers recorded so far, however few. Just after a
+                        // load that is none, so nothing passes until households have been
+                        // seen looking; letting everything through then built hundreds of
+                        // homes nobody had bid for.
                         j.Bidders = homes.Seekers.Count;
                         j.FillPrice = housing.ProposalFillPrice(homes, prefab, new Building { m_RoadEdge = edge, m_CurvePosition = t }, j.FloorRent * 4);
                     }
@@ -221,7 +228,7 @@ namespace SpatialDemand.Mod
                 if (j.Reason.Length == 0)
                 {
                     var (build, margin, reason) = ConstructionGate.Decide(j.FillPrice, j.RentToCover);
-                    if (j.HeldByOtherUse && reason == "fills-below-floor") reason = "fills-below-the-street's-rent";
+                    if ((j.HeldByOtherUse || j.GameSetsRent) && reason == "fills-below-floor") reason = "fills-below-the-street's-rent";
                     j.Build = build; j.Margin = margin; j.Reason = reason;
                 }
                 cache[root] = j;
@@ -234,7 +241,8 @@ namespace SpatialDemand.Mod
         public static string Describe(Judgement j) =>
             $"{j.Kind} prefab={GameReads.Id(j.Prefab)} units={j.Units} at ({j.Position.x:F0}, {j.Position.z:F0}) segment={j.Edge.Index}: " +
             $"fill price {(j.FillPrice.HasValue ? j.FillPrice.Value.ToString("F0") : "none")} vs " +
-            (j.HeldByOtherUse ? $"rent {j.RentToCover:F0} on a street that has tenants (floor rent {j.FloorRent:F0}) " : $"floor rent {j.FloorRent:F0} ") +
+            (j.HeldByOtherUse ? $"rent {j.RentToCover:F0} on a street that has tenants (floor rent {j.FloorRent:F0}) "
+             : j.GameSetsRent ? $"rent {j.RentToCover:F0} as the game sets it on the street (floor rent {j.FloorRent:F0}) " : $"floor rent {j.FloorRent:F0} ") +
             $"({j.Bidders} {(j.Kind.StartsWith("residential") ? "recent home seekers" : "companies seeking or types that could enter")}) -> {j.Reason}";
     }
 }
