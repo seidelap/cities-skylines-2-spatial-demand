@@ -611,15 +611,15 @@ namespace SpatialDemand.Mod
                 // What the households looking would offer, beside what residents pay.
                 var offers = housing.OffersForTypical(view);
                 var outcomes = view.Outcomes ?? HomeMarket.Settle(view.Seekers, view.Options, view.Score);
-                int have = 0, housedNow = 0, none = 0, supported = 0;
+                int have = 0, housedNow = 0, none = 0, supported = 0, gone = 0;
                 for (int h = 0; h < view.Seekers.Count; h++)
                 {
                     if (view.Seekers[h].NeedsSupport) supported++;
                     if (!double.IsNegativeInfinity(view.Seekers[h].CurrentScore)) have++;
                     else if (outcomes[h].Housed) housedNow++;
-                    else none++;
+                    else { none++; if (!em.Exists(view.Households[h].Household)) gone++; }
                 }
-                Mod.Log.Info($"prediction-check home offers: {view.Seekers.Count} recent seekers: {have} have a home, {housedNow} more would take a free one, {none} would be left with none; {supported} are supported and offer nothing; " +
+                Mod.Log.Info($"prediction-check home offers: {view.Seekers.Count} recent seekers: {have} have a home, {housedNow} more would take a free one, {none} would be left with none ({gone} of those have left the city since); {supported} are supported and offer nothing; " +
                              $"{view.FreeNow} homes free, {view.UnderConstruction} being built; " +
                              (view.Typical.HasValue
                                  ? $"the typical home among {view.Residents} residents looked at scores {view.Typical.Value.Score:F0} and costs {view.Typical.Value.Cost:F0} a day with its bills; for one like it, " +

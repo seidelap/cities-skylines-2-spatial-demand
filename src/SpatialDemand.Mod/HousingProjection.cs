@@ -174,12 +174,18 @@ namespace SpatialDemand.Mod
             foreach (var s in recorder.Recent(MaxSeekers))
             {
                 double current = double.NegativeInfinity, cost = 0;
-                if (s.CurrentHome != Entity.Null && em.Exists(s.CurrentHome) && em.HasComponent<Building>(s.CurrentHome) &&
-                    em.HasComponent<PrefabRef>(s.CurrentHome))
+                // A household recorded while it had no home may have found one since.
+                var home = s.CurrentHome; int rentNow = s.CurrentRent;
+                if (em.Exists(s.Household) && em.HasComponent<PropertyRenter>(s.Household))
                 {
-                    var q = adapter.Quality(s.CurrentHome, em.GetComponentData<PrefabRef>(s.CurrentHome).m_Prefab, em.GetComponentData<Building>(s.CurrentHome));
+                    var live = em.GetComponentData<PropertyRenter>(s.Household);
+                    home = live.m_Property; rentNow = live.m_Rent;
+                }
+                if (home != Entity.Null && em.Exists(home) && em.HasComponent<Building>(home) && em.HasComponent<PrefabRef>(home))
+                {
+                    var q = adapter.Quality(home, em.GetComponentData<PrefabRef>(home).m_Prefab, em.GetComponentData<Building>(home));
                     current = HomeScoreAdapter.Score(q, s.Size, s.Children, s.Happiness);
-                    cost = s.CurrentRent + BillsAt(s.CurrentHome);
+                    cost = rentNow + BillsAt(home);
                 }
                 view.Households.Add(s);
                 view.Seekers.Add(new HomeSeeker { Income = s.Income, Size = s.Size, NeedsSupport = s.NeedsSupport, CurrentScore = current, CurrentCost = cost });
