@@ -140,6 +140,13 @@ namespace SpatialDemand.Mod
 
         protected override void OnUpdate() { }
 
+        // What was free belongs to the city it was read in.
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            System.Array.Clear(noneFree, 0, noneFree.Length);
+        }
+
         protected override void OnDestroy()
         {
             RestoreIndustrySearch();
@@ -216,6 +223,25 @@ namespace SpatialDemand.Mod
         // sector given, only premises of that sector's kind, told by what kind of
         // property the building is; reading its details would wait for more jobs.
         public int FreePremisesNow(bool? commercial = null)
+        {
+            // Where none were free, and no building has come onto or gone off the
+            // market since, the answer is taken as still none for up to 256 frames
+            // instead of waiting for the game's jobs to ask again: in a city of
+            // 200,000 asking at every pass was the largest part of the mod's time.
+            int key = commercial == null ? 0 : commercial.Value ? 1 : 2;
+            int onMarket = premisesFree.CalculateEntityCountWithoutFiltering();
+            uint frame = simulationSystem.frameIndex;
+            if (noneFree[key] && onMarket == noneFreeCount[key] && unchecked(frame - noneFreeFrame[key]) < 256) return 0;
+            int answer = CountFreePremises(commercial);
+            noneFree[key] = answer == 0; noneFreeCount[key] = onMarket; noneFreeFrame[key] = frame;
+            return answer;
+        }
+
+        private readonly bool[] noneFree = new bool[3];
+        private readonly int[] noneFreeCount = new int[3];
+        private readonly uint[] noneFreeFrame = new uint[3];
+
+        private int CountFreePremises(bool? commercial)
         {
             var em = EntityManager;
             em.CompleteDependencyBeforeRO<Renter>();
