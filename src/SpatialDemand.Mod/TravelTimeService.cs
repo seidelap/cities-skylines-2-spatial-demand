@@ -9,6 +9,8 @@ using Game.Pathfind;
 using Game.Prefabs;
 using Game.Simulation;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
+using Unity.Mathematics;
 using Unity.Entities;
 
 namespace SpatialDemand.Mod
@@ -28,7 +30,14 @@ namespace SpatialDemand.Mod
     // The game answers some frames later, so answers are kept: one for each pair of
     // streets (the street the home is on, the street the workplace is on) with and
     // without a car, until the next morning's rush, when it is asked again while the
-    // old answer goes on being used. A caller that asks for a pair not yet known is told
+    // old answer goes on being used.
+    //
+    // There are two ways of asking, chosen in the settings. One search a trip, through
+    // the game's setup queue, as above. Or one search a person: the mod hands the game's
+    // search queue the lanes in front of the home and of every workplace the person
+    // compares, and the game's search, asked for many destinations, returns the time to
+    // each of them in one go; answers are kept per home and car, until the next morning.
+    // In both, a caller that asks for a pair not yet known is told
     // so, and the pair is put in line. Nothing here changes the city: a request is a
     // small entity of the mod's own that carries the game's answer. A few hundred of
     // them are made once and used again and again, since making or removing an entity
@@ -64,6 +73,32 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<Entity, Asked> waiting = new Dictionary<Entity, Asked>();
         private readonly Stack<Entity> spare = new Stack<Entity>();
         private bool made;
+
+        // One search a person: the answers by home and car, what is being asked for, and
+        // a few request entities of their own (these carry a list of answers).
+        private struct HomeKey : IEquatable<HomeKey>
+        {
+            public Entity Home; public bool Car;
+            public bool Equals(HomeKey o) => Home == o.Home && Car == o.Car;
+            public override bool Equals(object obj) => obj is HomeKey k && Equals(k);
+            public override int GetHashCode() => Home.GetHashCode() * 2 + (Car ? 1 : 0);
+        }
+        private sealed class Reach
+        {
+            public Dictionary<Entity, float> Units = new Dictionary<Entity, float>();
+            public HashSet<Entity> Asked = new HashSet<Entity>();
+            public uint Frame;
+        }
+        private struct ManyAsked { public HomeKey Key; public List<Entity> Places; public uint Frame; }
+        private const int MaxWaitingMany = 64, MaxAskedManyPerUpdate = 16, MaxResults = 512;
+        private readonly Dictionary<HomeKey, Reach> reached = new Dictionary<HomeKey, Reach>();
+        private readonly Dictionary<HomeKey, HashSet<Entity>> wantedMany = new Dictionary<HomeKey, HashSet<Entity>>();
+        private readonly Queue<HomeKey> lineMany = new Queue<HomeKey>();
+        private readonly Dictionary<Entity, ManyAsked> waitingMany = new Dictionary<Entity, ManyAsked>();
+        private readonly Stack<Entity> spareMany = new Stack<Entity>();
+        private bool madeMany;
+        private PathfindQueueSystem pathQueue = null!;
+        private long askedMany, answeredMany, placesMany, resultsMany, gaveUpMany, waitFramesMany;
         private readonly HashSet<Key> busy = new HashSet<Key>();
         private readonly Queue<Wanted> inLine = new Queue<Wanted>();
         private readonly List<Entity> leftFromSave = new List<Entity>();
@@ -84,6 +119,7 @@ namespace SpatialDemand.Mod
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             setup = World.GetOrCreateSystemManaged<PathfindSetupSystem>();
             time = World.GetOrCreateSystemManaged<TimeSystem>();
+            pathQueue = World.GetOrCreateSystemManaged<PathfindQueueSystem>();
             economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
         }
 
@@ -95,6 +131,7 @@ namespace SpatialDemand.Mod
         {
             base.OnGamePreload(purpose, mode);
             known.Clear(); waiting.Clear(); busy.Clear(); inLine.Clear(); leftFromSave.Clear(); spare.Clear(); made = false;
+            reached.Clear(); wantedMany.Clear(); lineMany.Clear(); waitingMany.Clear(); spareMany.Clear(); madeMany = false;
         }
 
         public void SetDefaults(Context context) => leftFromSave.Clear();
@@ -102,7 +139,7 @@ namespace SpatialDemand.Mod
         public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
         {
             var em = EntityManager;
-            var live = waiting.Keys.Concat(spare).Where(e => em.Exists(e)).ToList();
+            var live = waiting.Keys.Concat(spare).Concat(waitingMany.Keys).Concat(spareMany).Where(e => em.Exists(e)).ToList();
             writer.Write(SaveFormat);
             writer.Write(live.Count);
             foreach (var e in live) writer.Write(e);
@@ -174,7 +211,7 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             uint frame = simulation.frameIndex;
             foreach (var e in leftFromSave)
-                if (em.Exists(e) && em.HasComponent<PathInformation>(e) && em.GetComponentCount(e) == 1) em.DestroyEntity(e);
+                if (em.Exists(e) && em.HasComponent<PathInformation>(e) && em.GetComponentCount(e) <= 2) em.DestroyEntity(e);
             leftFromSave.Clear();
             if (!Wanted_)
             {
@@ -183,7 +220,13 @@ namespace SpatialDemand.Mod
                     foreach (var e in waiting.Keys.Concat(spare)) if (em.Exists(e)) em.DestroyEntity(e);
                     waiting.Clear(); spare.Clear(); made = false;
                 }
+                if (madeMany)
+                {
+                    foreach (var e in waitingMany.Keys.Concat(spareMany)) if (em.Exists(e)) em.DestroyEntity(e);
+                    waitingMany.Clear(); spareMany.Clear(); madeMany = false;
+                }
                 known.Clear(); busy.Clear(); inLine.Clear();
+                reached.Clear(); wantedMany.Clear(); lineMany.Clear();
                 return;
             }
             if (waiting.Count > 0)
@@ -233,13 +276,160 @@ namespace SpatialDemand.Mod
                     asked++; now++;
                 }
             }
+            WorkMany(frame);
             if (unchecked(frame - lastSummary) >= 16384)
             {
                 lastSummary = frame;
+                foreach (var old in reached.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) reached.Remove(old);
+                if (askedMany > 0)
+                    Mod.Log.Info($"travel times, one search a person: {reached.Count} homes known; asked the game {askedMany} times for {placesMany} places in all, answered {answeredMany} " +
+                                 $"with {resultsMany} results, gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
+                                 $"{waitingMany.Count} waiting, {lineMany.Count} homes in line");
                 foreach (var old in known.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) known.Remove(old);
                 Mod.Log.Info($"travel times (time of day {time.normalizedTime * 24:F1} h{(Rush ? ", rush" : "")}): {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
                              $"an answer took {(answered > 0 ? waitFrames / (double)answered : 0):F0} frames on average; {waiting.Count} waiting, {inLine.Count} in line");
             }
+        }
+
+        // One search a person: the times from a home to each of these buildings, in the
+        // game's commute units; a building missing from the answer has no route. False
+        // where they are not all known yet: the missing ones are then put in line.
+        public bool TryGetMany(Entity homeBuilding, IReadOnlyCollection<Entity> buildings, bool car, out Dictionary<Entity, float> units)
+        {
+            var key = new HomeKey { Home = homeBuilding, Car = car };
+            uint frame = simulation.frameIndex;
+            units = null!;
+            if (reached.TryGetValue(key, out var reach) && buildings.All(b => reach.Asked.Contains(b)))
+            {
+                units = reach.Units;
+                if (unchecked(frame - reach.Frame) >= RefreshFrames) LineMany(key, reach.Asked);
+                return true;
+            }
+            LineMany(key, reach != null ? reach.Asked.Concat(buildings) : buildings);
+            return false;
+        }
+
+        private void LineMany(HomeKey key, IEnumerable<Entity> buildings)
+        {
+            if (!wantedMany.TryGetValue(key, out var set))
+            {
+                if (lineMany.Count >= MaxInLine) return;
+                set = new HashSet<Entity>();
+                wantedMany[key] = set;
+                lineMany.Enqueue(key);
+            }
+            foreach (var b in buildings) set.Add(b);
+        }
+
+        private void WorkMany(uint frame)
+        {
+            var em = EntityManager;
+            if (waitingMany.Count > 0)
+            {
+                em.CompleteDependencyBeforeRO<PathInformation>();
+                List<Entity>? done = null;
+                foreach (var kv in waitingMany)
+                {
+                    var e = kv.Key;
+                    bool gone = !em.Exists(e);
+                    var info = gone ? default : em.GetComponentData<PathInformation>(e);
+                    bool pending = !gone && (info.m_State & PathFlags.Pending) != 0;
+                    if (pending && unchecked(frame - kv.Value.Frame) < GiveUpFrames) continue;
+                    var reach = new Reach { Frame = frame };
+                    foreach (var b in kv.Value.Places) reach.Asked.Add(b);
+                    if (pending || gone) gaveUpMany++;
+                    else
+                    {
+                        answeredMany++;
+                        waitFramesMany += unchecked(frame - kv.Value.Frame);
+                        var results = em.GetBuffer<PathInformations>(e, true);
+                        foreach (var r in results)
+                        {
+                            if (r.m_Destination == Entity.Null || r.m_Distance < 0 || (r.m_State & PathFlags.Failed) != 0) continue;
+                            resultsMany++;
+                            if (!reach.Units.TryGetValue(r.m_Destination, out float was) || r.m_Duration < was) reach.Units[r.m_Destination] = r.m_Duration;
+                        }
+                    }
+                    if (!pending && !gone) reached[kv.Value.Key] = reach;
+                    else if (!reached.ContainsKey(kv.Value.Key)) reached[kv.Value.Key] = reach;
+                    (done ??= new List<Entity>()).Add(e);
+                }
+                if (done != null)
+                    foreach (var e in done) { waitingMany.Remove(e); if (em.Exists(e)) spareMany.Push(e); }
+            }
+            if (lineMany.Count > 0 && !madeMany)
+            {
+                for (int i = 0; i < MaxWaitingMany; i++)
+                {
+                    var e = em.CreateEntity();
+                    em.AddComponentData(e, default(PathInformation));
+                    em.AddBuffer<PathInformations>(e);
+                    spareMany.Push(e);
+                }
+                madeMany = true;
+            }
+            if (lineMany.Count == 0 || spareMany.Count == 0 || !Rush) return;
+            em.CompleteDependencyBeforeRW<PathInformation>();
+            for (int now = 0; lineMany.Count > 0 && spareMany.Count > 0 && now < MaxAskedManyPerUpdate; now++)
+            {
+                var key = lineMany.Dequeue();
+                if (!wantedMany.Remove(key, out var places)) continue;
+                if (!em.Exists(key.Home)) continue;
+                var list = places.Where(b => em.Exists(b)).ToList();
+                var action = Many(key.Home, list, key.Car, out int ends);
+                if (ends == 0) { action.Dispose(); reached[key] = new Reach { Frame = frame, Asked = new HashSet<Entity>(list) }; continue; }
+                var request = spareMany.Pop();
+                em.SetComponentData(request, new PathInformation { m_State = PathFlags.Pending });
+                var buffer = em.GetBuffer<PathInformations>(request);
+                buffer.Clear();
+                buffer.Add(new PathInformations { m_State = PathFlags.Pending });
+                pathQueue.Enqueue(action, request, default, frame + 256, this);
+                waitingMany[request] = new ManyAsked { Key = key, Places = list, Frame = frame };
+                askedMany++;
+                placesMany += list.Count;
+            }
+        }
+
+        // The lanes in front of a building, as targets for the game's search: every car
+        // lane (where a car is used) and pavement of the street it stands on, at the point
+        // nearest the building. The game does much the same for a simplified search.
+        private void FrontLanes(Entity building, bool car, Entity target, ref UnsafeList<PathTarget> into)
+        {
+            var em = EntityManager;
+            if (!em.Exists(building) || !em.HasComponent<Building>(building) || !em.HasComponent<Game.Objects.Transform>(building)) return;
+            var street = em.GetComponentData<Building>(building).m_RoadEdge;
+            if (street == Entity.Null || !em.HasBuffer<Game.Net.SubLane>(street)) return;
+            var at = em.GetComponentData<Game.Objects.Transform>(building).m_Position.xz;
+            foreach (var sub in em.GetBuffer<Game.Net.SubLane>(street, true))
+            {
+                var lane = sub.m_SubLane;
+                bool walk = em.HasComponent<Game.Net.PedestrianLane>(lane);
+                bool drive = car && em.HasComponent<Game.Net.CarLane>(lane);
+                if ((!walk && !drive) || !em.HasComponent<Game.Net.Curve>(lane)) continue;
+                var curve = em.GetComponentData<Game.Net.Curve>(lane).m_Bezier;
+                var a = curve.a.xz; var d = curve.d.xz - a;
+                float t = math.saturate(math.dot(at - a, d) / math.max(1e-3f, math.lengthsq(d)));
+                into.Add(new PathTarget(target, lane, t, 0f));
+            }
+        }
+
+        // One search from a home to many buildings, asked for every result it can reach.
+        private PathfindAction Many(Entity home, List<Entity> buildings, bool car, out int ends)
+        {
+            var item = Item(Entity.Null, home, home, car);
+            var parameters = item.m_Parameters;
+            parameters.m_PathfindFlags |= PathfindFlags.MultipleDestinations;
+            var starts = new UnsafeList<PathTarget>(8, Allocator.Temp);
+            var finish = new UnsafeList<PathTarget>(Math.Max(8, buildings.Count * 4), Allocator.Temp);
+            FrontLanes(home, car, home, ref starts);
+            foreach (var b in buildings) FrontLanes(b, car, b, ref finish);
+            ends = starts.Length == 0 ? 0 : finish.Length;
+            parameters.m_MaxResultCount = Math.Min(MaxResults, Math.Max(1, finish.Length));
+            var action = new PathfindAction(starts.Length, finish.Length, Allocator.Persistent, parameters, SetupTargetType.CurrentLocation, SetupTargetType.CurrentLocation);
+            for (int i = 0; i < starts.Length; i++) action.data.m_StartTargets[i] = starts[i];
+            for (int i = 0; i < finish.Length; i++) action.data.m_EndTargets[i] = finish[i];
+            starts.Dispose(); finish.Dispose();
+            return action;
         }
 
         // A commuter's trip, as the game's home search asks for one: on foot and by

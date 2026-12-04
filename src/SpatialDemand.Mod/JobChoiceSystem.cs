@@ -429,32 +429,6 @@ namespace SpatialDemand.Mod
             var homeBuilding = renting.m_Property;
             bool car = CitizenUtils.HouseholdHasCar(household, GetBufferLookup<Game.Vehicles.OwnedVehicle>(true), GetComponentLookup<Game.Vehicles.PersonalCar>(true));
 
-            var options = new List<Option>();
-            var notWorking = new Option { Current = !working, Money = new JobOption { NetPay = notWorkingPay } };
-            options.Add(notWorking);
-            if (working)
-            {
-                var current = new Option { Current = true, Level = worker.m_Level, CommuteUnits = worker.m_LastCommuteTime };
-                double payout = !currentCityService && em.HasBuffer<Employee>(worker.m_Workplace)
-                    ? Payout(worker.m_Workplace, em.GetBuffer<Employee>(worker.m_Workplace, true).Length) : 0;
-                double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
-                    ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
-                // By the same route search as every other job, never the commute the game
-                // measured, so that the comparison is like for like. Where the search finds
-                // no route to the job a person has, they are left as they are.
-                var workBuilding = em.HasComponent<PropertyRenter>(worker.m_Workplace) ? em.GetComponentData<PropertyRenter>(worker.m_Workplace).m_Property : worker.m_Workplace;
-                if (!travel.TryGet(homeBuilding, workBuilding, car, out float trip, out bool noRouteNow)) waiting = true;
-                else if (noRouteNow) return null;
-                double commute = trip;
-                current.CommuteUnits = (float)commute;
-                current.Money = new JobOption
-                {
-                    NetPay = ownNow + payout + premium,
-                    CommuteHours = JobChoice.CommuteHours(commute),
-                    HourlyPay = HourlyPay(worker.m_Level, currentCityService, economy),
-                };
-                options.Add(current);
-            }
             // The nearest workplaces with a job open at a level this person can take.
             var near = new List<(Vacancy v, double d)>();
             foreach (var v in vacancies)
@@ -470,13 +444,55 @@ namespace SpatialDemand.Mod
                 var g = vacancies.FirstOrDefault(v => v.Workplace == game.Value.destination);
                 if (g != null && !considered.Contains(g)) considered.Add(g);
             }
+            var workBuilding = working && em.HasComponent<PropertyRenter>(worker.m_Workplace) ? em.GetComponentData<PropertyRenter>(worker.m_Workplace).m_Property : worker.m_Workplace;
+            // One search a person: every trip of theirs from the one answer.
+            Dictionary<Entity, float>? reach = null;
+            if ((Mod.Settings?.TravelSearch ?? TravelSearchMode.OnePerPerson) == TravelSearchMode.OnePerPerson)
+            {
+                var places = considered.Select(v => v.Building).ToList();
+                if (working) places.Add(workBuilding);
+                if (!travel.TryGetMany(homeBuilding, places, car, out var found)) { waiting = true; return null; }
+                reach = found;
+            }
+            bool Trip(Entity building, out float units, out bool noRoute)
+            {
+                if (reach == null) return travel.TryGet(homeBuilding, building, car, out units, out noRoute);
+                noRoute = !reach.TryGetValue(building, out units);
+                return true;
+            }
+
+            var options = new List<Option>();
+            var notWorking = new Option { Current = !working, Money = new JobOption { NetPay = notWorkingPay } };
+            options.Add(notWorking);
+            if (working)
+            {
+                var current = new Option { Current = true, Level = worker.m_Level, CommuteUnits = worker.m_LastCommuteTime };
+                double payout = !currentCityService && em.HasBuffer<Employee>(worker.m_Workplace)
+                    ? Payout(worker.m_Workplace, em.GetBuffer<Employee>(worker.m_Workplace, true).Length) : 0;
+                double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
+                    ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
+                // By the same route search as every other job, never the commute the game
+                // measured, so that the comparison is like for like. Where the search finds
+                // no route to the job a person has, they are left as they are.
+                if (!Trip(workBuilding, out float trip, out bool noRouteNow)) waiting = true;
+                else if (noRouteNow) return null;
+                double commute = trip;
+                current.CommuteUnits = (float)commute;
+                current.Money = new JobOption
+                {
+                    NetPay = ownNow + payout + premium,
+                    CommuteHours = JobChoice.CommuteHours(commute),
+                    HourlyPay = HourlyPay(worker.m_Level, currentCityService, economy),
+                };
+                options.Add(current);
+            }
             foreach (var v in considered)
             {
                 int level = v.Free.GetBestFor(education);
                 if (level < 0) continue;
                 double premium = premiums && !v.CityService && localWages!.Premiums.TryGetValue(v.Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(level), p) - economy.GetWage(level) : 0;
-                if (!travel.TryGet(homeBuilding, v.Building, car, out float units, out bool noRoute)) { waiting = true; continue; }
+                if (!Trip(v.Building, out float units, out bool noRoute)) { waiting = true; continue; }
                 if (noRoute) continue;
                 options.Add(new Option
                 {
