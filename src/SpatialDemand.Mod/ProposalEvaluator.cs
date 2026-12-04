@@ -53,9 +53,9 @@ namespace SpatialDemand.Mod
         private readonly Dictionary<(int, int, Entity), (uint frame, Judgement j)> recent = new Dictionary<(int, int, Entity), (uint, Judgement)>();
         public long Reused { get; private set; }
         // The two markets as last read, kept for a short while: reading them takes time
-        // in proportion to the city, and proposals can come every 16 frames. Either is
-        // read again at once after a building of its kind is let through, so that the
-        // next proposal counts that building as competition.
+        // in proportion to the city, and proposals can come every 16 frames. A building
+        // let through is added to the market of its kind as it was read, so that the
+        // next proposal counts it as competition.
         private HousingProjection.View? homesView;
         private BusinessSiteMarket.View? premisesView;
         private uint homesViewFrame, premisesViewFrame;
@@ -100,8 +100,10 @@ namespace SpatialDemand.Mod
         {
             if (homesView == null || unchecked(frame - homesViewFrame) >= HomesViewFrames)
             {
+                long started = Timing.Start();
                 homesView = housing.Build(economy);
                 homesViewFrame = frame;
+                Timing.Stop(Timing.Part + "reading homes", started);
             }
             return homesView;
         }
@@ -110,8 +112,10 @@ namespace SpatialDemand.Mod
         {
             if (premisesView == null || unchecked(frame - premisesViewFrame) >= PremisesViewFrames)
             {
+                long started = Timing.Start();
                 premisesView = business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
                 premisesViewFrame = frame;
+                Timing.Stop(Timing.Part + "reading premises", started);
             }
             return premisesView;
         }
@@ -277,6 +281,7 @@ namespace SpatialDemand.Mod
                     continue;
                 }
                 var property = em.GetComponentData<BuildingPropertyData>(prefab);
+                long streetStarted = Timing.Start();
                 var edge = NearestEdge(position, frame, out float t);
                 var j = new Judgement
                 {
@@ -284,6 +289,9 @@ namespace SpatialDemand.Mod
                     FloorRent = GameReads.RentPerUnit(em, prefab, (float)floor, economy),
                 };
                 RentToCover(j, economy, frame);
+                Timing.Stop(Timing.Part + "the street and its rent", streetStarted);
+                var here = new Building { m_RoadEdge = edge, m_CurvePosition = t };
+                var place = new BusinessBook.Place { X = position.x, Z = position.z, BuildingPrefab = prefab, Edge = edge, CurvePos = t };
                 int homesHere = property.CountProperties(Game.Zones.AreaType.Residential);
                 if (homesHere > 0)
                 {
@@ -297,7 +305,9 @@ namespace SpatialDemand.Mod
                         // seen looking; letting everything through then built hundreds of
                         // homes nobody had bid for.
                         j.Bidders = homes.Seekers.Count;
-                        j.FillPrice = housing.ProposalFillPrice(homes, prefab, new Building { m_RoadEdge = edge, m_CurvePosition = t }, j.FloorRent * 4);
+                        long fillStarted = Timing.Start();
+                        j.FillPrice = housing.ProposalFillPrice(homes, prefab, here, j.FloorRent * 4);
+                        Timing.Stop(Timing.Part + "a home's fill price", fillStarted);
                     }
                 }
                 else
@@ -308,8 +318,12 @@ namespace SpatialDemand.Mod
                     // city has one company of the sector with a day's figures there is
                     // nothing to judge by, and the game decides.
                     if (!business.Book.HasProfile(j.Kind == "commercial")) { j.Reason = "no-company-of-this-kind-yet"; j.Build = true; }
-                    else j.FillPrice = business.FillPrice(premises, new BusinessBook.Place { X = position.x, Z = position.z, BuildingPrefab = prefab, Edge = edge, CurvePos = t },
-                        property, Entity.Null, out j.Bidders);
+                    else
+                    {
+                        long fillStarted = Timing.Start();
+                        j.FillPrice = business.FillPrice(premises, place, property, Entity.Null, out j.Bidders);
+                        Timing.Stop(Timing.Part + "premises' fill price", fillStarted);
+                    }
                 }
                 if (j.Reason.Length == 0)
                 {
@@ -317,7 +331,11 @@ namespace SpatialDemand.Mod
                     if ((j.HeldByOtherUse || j.GameSetsRent) && reason == "fills-below-floor") reason = "fills-below-the-street's-rent";
                     j.Build = build; j.Margin = margin; j.Reason = reason;
                 }
-                if (j.Build) { if (homesHere > 0) homesView = null; else premisesView = null; }
+                if (j.Build)
+                {
+                    if (homesHere > 0) { if (homesView != null) housing.AddApproved(homesView, prefab, here, position.x, position.z); }
+                    else if (premisesView != null) business.AddApproved(premisesView, place, property, economy);
+                }
                 cache[root] = j;
                 recent[key] = (frame, j);
                 result.Add(j);

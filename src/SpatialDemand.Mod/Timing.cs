@@ -12,6 +12,7 @@ namespace SpatialDemand.Mod
     {
         private sealed class Stat { public long Ticks, Longest; public int Calls; }
         private static readonly Dictionary<string, Stat> Stats = new Dictionary<string, Stat>();
+        internal const string Part = "judging: ";
         private static uint lastFrame;
         private static long lastStamp = Stopwatch.GetTimestamp();
 
@@ -34,7 +35,9 @@ namespace SpatialDemand.Mod
             bool first = lastFrame == 0;
             lastFrame = frame; lastStamp = now;
             if (Stats.Count == 0) return;
-            double total = Stats.Values.Sum(s => s.Ticks) / perMs;
+            // Names that start with "judging: " are parts of the time of the systems
+            // that judge proposals, shown so the parts can be told apart, not added again.
+            double total = Stats.Where(s => !s.Key.StartsWith(Part)).Sum(s => s.Value.Ticks) / perMs;
             if (!first)
                 Mod.Log.Info($"timing over {frames} frames in {seconds:F0} s of play: the mod's work took {total:F0} ms in all ({(seconds > 0 ? total / (seconds * 10) : 0):F1}% of the time); " +
                              string.Join("; ", Stats.OrderByDescending(s => s.Value.Ticks).Select(s =>

@@ -76,7 +76,9 @@ namespace SpatialDemand.Mod
         public override void Run(bool apply)
         {
             if (!evaluator.AnyDefinitions) { Summary(); return; }
+            long waitStarted = Timing.Start();
             EntityManager.CompleteAllTrackedJobs();
+            Timing.Stop(Timing.Part + "waiting for the game's jobs", waitStarted);
             var roots = evaluator.Projects();
             if (roots.Count == 0) { Summary(); return; }
             bool forced = ForcedBatch;

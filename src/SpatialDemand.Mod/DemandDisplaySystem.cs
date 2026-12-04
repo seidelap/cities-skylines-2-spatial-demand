@@ -95,7 +95,9 @@ namespace SpatialDemand.Mod
             if (!display.On || !evaluator.AnyDefinitions) return;
             try
             {
+                long waitStarted = Timing.Start();
                 EntityManager.CompleteAllTrackedJobs();
+                Timing.Stop(Timing.Part + "waiting for the game's jobs", waitStarted);
                 var roots = evaluator.Projects();
                 if (roots.Count == 0) return;
                 foreach (var j in evaluator.Judge(roots, 8))

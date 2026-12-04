@@ -90,6 +90,24 @@ namespace SpatialDemand.Mod
                 for (int i = 0; i < matrix.Length; i++) matrix[i][proposalColumn] = Compute(i, proposalColumn);
             }
 
+            // A home added to the options after the view was read. The scores already
+            // worked out are kept and one column is added for it.
+            public void AddStanding(HomeOption option, Entity building, HomeScoreAdapter.OptionQuality quality)
+            {
+                Options.Add(option); Buildings.Add(building); Qualities.Add(quality);
+                Outcomes = null; References = null;
+                if (matrix == null) return;
+                int at = Options.Count - 1;
+                for (int i = 0; i < matrix.Length; i++)
+                {
+                    var row = new double[Options.Count + 1];
+                    Array.Copy(matrix[i], row, at);
+                    row[at] = Compute(i, at);
+                    matrix[i] = row;
+                }
+                proposalColumn = Options.Count;
+            }
+
             public double ScoreWithProposal(int h, int o) =>
                 matrix != null && o <= proposalColumn && o < matrix[h].Length ? matrix[h][o] : Compute(h, o);
         }
@@ -101,6 +119,10 @@ namespace SpatialDemand.Mod
         // The homes on each street, for lending a proposal its neighbour's figures.
         private Dictionary<Entity, List<(Entity building, float curve)>>? onStreet;
         private uint onStreetFrame;
+        // The frame the game's score inputs were last fetched in. A view is kept over
+        // many frames; the inputs are fetched again in each frame it is used.
+        private uint inputsFrame = uint.MaxValue;
+        private bool inputsReady;
         private SimulationSystem simulation = null!;
         private HomeScoreAdapter adapter = null!;
         private HouseholdCosts costs = null!;
@@ -145,6 +167,15 @@ namespace SpatialDemand.Mod
         {
             base.OnGamePreload(purpose, mode);
             onStreet = null;
+            inputsFrame = uint.MaxValue;
+        }
+
+        // Fetches the game's score inputs, once a frame. Call after completing jobs.
+        private bool Inputs()
+        {
+            uint frame = simulation.frameIndex;
+            if (frame != inputsFrame) { inputsReady = adapter.Begin(); inputsFrame = frame; }
+            return inputsReady;
         }
 
         private struct Candidate
@@ -175,7 +206,7 @@ namespace SpatialDemand.Mod
         // score inputs are not ready.
         public View? Build(EconomyParameterData economy)
         {
-            if (!adapter.Begin()) return null;
+            if (!Inputs()) return null;
             var em = EntityManager;
             costs.Refresh(simulation.frameIndex);
             var view = new View { Economy = economy };
@@ -361,7 +392,7 @@ namespace SpatialDemand.Mod
         {
             if (!EntityManager.HasComponent<BuildingPropertyData>(prefab)) return null;
             int units = EntityManager.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential);
-            if (units <= 0 || view.Seekers.Count == 0) return null;
+            if (units <= 0 || view.Seekers.Count == 0 || !Inputs()) return null;
             var quality = adapter.Quality(Neighbour(location.m_RoadEdge, location.m_CurvePosition), prefab, location);
             view.EnsureMatrix(); // fix the standing options' scores before the proposal is added
             // Where each seeker looked at stands for several, the building fills when
@@ -380,6 +411,28 @@ namespace SpatialDemand.Mod
                 view.Options.RemoveAt(view.Options.Count - 1);
                 view.Qualities.RemoveAt(view.Qualities.Count - 1);
             }
+        }
+
+        // A building just let through, added to a view already read, so that the next
+        // proposal counts its homes as competition without the whole market being read
+        // again. Its homes count in the same proportion as every other building's, at
+        // the rent the game would set there.
+        public void AddApproved(View view, Entity prefab, Building location, float x, float z)
+        {
+            var em = EntityManager;
+            if (!em.HasComponent<BuildingPropertyData>(prefab)) return;
+            int units = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties(Game.Zones.AreaType.Residential);
+            if (units <= 0 || !Inputs()) return;
+            view.UnderConstruction += units;
+            int share = Share(units, view.Weight, DrawAt(x, z));
+            if (share <= 0 || view.Options.Count >= MaxOptions) return;
+            view.AddStanding(
+                new HomeOption
+                {
+                    Units = share, Bills = costs.HomeBills(Entity.Null, prefab, view.Economy),
+                    Rent = GameReads.RentPerUnit(em, prefab, GameReads.LandValueOf(em, location.m_RoadEdge), view.Economy),
+                },
+                Entity.Null, adapter.Quality(Neighbour(location.m_RoadEdge, location.m_CurvePosition), prefab, location));
         }
 
         // The homes on a full street as something to bid for: the street, a building

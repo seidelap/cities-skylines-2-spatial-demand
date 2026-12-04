@@ -316,6 +316,21 @@ namespace SpatialDemand.Mod
             return view;
         }
 
+        // Premises just let through, added to a view already read as premises being
+        // built, so that the next proposal counts them as competition without the
+        // market being read again. They have no building yet.
+        public void AddApproved(View view, BusinessBook.Place place, BuildingPropertyData property, EconomyParameterData economy)
+        {
+            view.Building.Add(new Site
+            {
+                Building = Entity.Null, Prefab = place.BuildingPrefab, Edge = place.Edge, Property = property,
+                X = place.X, Z = place.Z, Curve = place.CurvePos, UnderConstruction = true,
+                Rent = GameReads.RentPerUnit(EntityManager, place.BuildingPrefab, GameReads.LandValueOf(EntityManager, place.Edge), economy),
+            });
+            // What each seeker could do elsewhere now includes these premises.
+            view.BestOther.Clear();
+        }
+
         // The game's own compatibility rule between a company and premises.
         public static bool Allows(BuildingPropertyData property, Seeker seeker)
         {
@@ -338,7 +353,7 @@ namespace SpatialDemand.Mod
             foreach (var list in new[] { view.Free, view.Building })
                 foreach (var site in list)
                 {
-                    if (site.Building == exclude || !Allows(site.Property, seeker)) continue;
+                    if ((exclude != Entity.Null && site.Building == exclude) || !Allows(site.Property, seeker)) continue;
                     if (TryQuote(view, seeker, site.Place, out var q)) best = Math.Max(best, q.Decision);
                 }
             if (exclude == Entity.Null) view.BestOther[seeker] = best;
