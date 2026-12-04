@@ -32,6 +32,11 @@ namespace SpatialDemand.Mod
     // Changing jobs takes a reluctance to beat, so nearly equal jobs do not swap people
     // back and forth.
     //
+    // Travel is the game's own: the time its route search gives for the trip from the
+    // home to the workplace (see TravelTimeService), for the job a person has as for
+    // every other. A person some of whose trips are not known yet is looked at again
+    // once they are; a job search answer for such a person is left as the game gave it.
+    //
     // Two places: the game's own job search, whose answer is judged just before the
     // game acts on it (and changed to the best choice), and a sweep that looks at a
     // few hundred people at a time, in work or not, so that people in work move too.
@@ -52,7 +57,7 @@ namespace SpatialDemand.Mod
 
         private sealed class Vacancy
         {
-            public Entity Workplace, Prefab;
+            public Entity Workplace, Prefab, Building;
             public float3 Position;
             public FreeWorkplaces Free;
             public bool CityService;
@@ -76,8 +81,10 @@ namespace SpatialDemand.Mod
         private HouseholdCosts costs = null!;
         private EntityQuery people, vacanciesQuery, searches, economyQuery;
         private int cursor;
-        // Unknown until enough people in work have been seen; nobody is judged before.
-        private double unitsPerMetre = double.NaN;
+        private TravelTimeService travel = null!;
+        // People some of whose trips were not known when their turn came.
+        private readonly Queue<Entity> deferred = new Queue<Entity>();
+        private long waited, searchLeft;
         private uint vacanciesFrame = uint.MaxValue;
         private List<Vacancy> vacancies = new List<Vacancy>();
         private long looked, moved, quit, wouldMove, wouldQuit, stayed, searchJudged, searchChanged;
@@ -95,6 +102,7 @@ namespace SpatialDemand.Mod
             taxes = World.GetOrCreateSystemManaged<TaxSystem>();
             adapter = World.GetOrCreateSystemManaged<HomeScoreAdapter>();
             costs = World.GetOrCreateSystemManaged<HouseholdCosts>();
+            travel = World.GetOrCreateSystemManaged<TravelTimeService>();
             people = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<Citizen>(), ComponentType.ReadOnly<HouseholdMember>() },
@@ -171,7 +179,7 @@ namespace SpatialDemand.Mod
             return c.Average / 8.0 / Math.Max(1, staffAfter);
         }
 
-        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; unitsPerMetre = double.NaN; cash.Clear(); lastCashFrame = uint.MaxValue; }
+        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; deferred.Clear(); cash.Clear(); lastCashFrame = uint.MaxValue; }
         protected override void SwitchedOff() => ForgetCity();
         public override void Release() { }
         public override void Maintain() { }
@@ -183,27 +191,30 @@ namespace SpatialDemand.Mod
             EntityManager.CompleteAllTrackedJobs();
             if (!adapter.Begin()) return;
             uint frame = simulation.frameIndex;
+            var em = EntityManager;
             var economy = economyQuery.GetSingleton<EconomyParameterData>();
             costs.Refresh(frame);
             UpdateCash(frame);
             ReadVacancies(frame);
             using var all = people.ToEntityArray(Allocator.Temp);
             if (all.Length == 0) return;
-            Calibrate(all);
-            if (double.IsNaN(unitsPerMetre)) return;
-            int n = Math.Min(PeoplePerSweep, all.Length);
+            // First those put off because a trip of theirs was not known, then new people.
+            int n = Math.Min(PeoplePerSweep, all.Length), again = deferred.Count;
             for (int i = 0; i < n; i++)
             {
-                if (cursor >= all.Length) cursor = 0;
-                var citizen = all[cursor++];
-                Decide(citizen, null, apply, economy, out _);
+                Entity citizen;
+                if (again > 0) { again--; citizen = deferred.Dequeue(); if (!em.Exists(citizen) || !em.HasComponent<HouseholdMember>(citizen)) continue; }
+                else { if (cursor >= all.Length) cursor = 0; citizen = all[cursor++]; }
+                Decide(citizen, null, apply, economy, out _, out bool waiting);
+                if (waiting) { waited++; if (deferred.Count < 4 * PeoplePerSweep) deferred.Enqueue(citizen); }
             }
             if (unchecked(frame - lastSummary) >= 16384)
             {
                 lastSummary = frame;
                 examples = 0;
                 Mod.Log.Info($"job-choice status mode={Mode}: looked at {looked} people; moved {moved}, quit {quit}; would have moved {wouldMove}, would have quit {wouldQuit}; stayed {stayed}; " +
-                             $"the game's job search answers judged {searchJudged}, changed {searchChanged}; {vacancies.Count} workplaces with jobs open; commute {unitsPerMetre:F4} game units a metre");
+                             $"the game's job search answers judged {searchJudged}, changed {searchChanged}, left as given for want of a travel time {searchLeft}; " +
+                             $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times, {deferred.Count} waiting now");
             }
         }
 
@@ -219,7 +230,6 @@ namespace SpatialDemand.Mod
             var economy = economyQuery.GetSingleton<EconomyParameterData>();
             UpdateCash(frame);
             ReadVacancies(frame);
-            if (double.IsNaN(unitsPerMetre)) return;
             using var entities = searches.ToEntityArray(Allocator.Temp);
             foreach (var search in entities)
             {
@@ -229,7 +239,8 @@ namespace SpatialDemand.Mod
                 if (!em.Exists(citizen) || !em.HasComponent<Citizen>(citizen)) continue;
                 // A job outside the city is left to the game.
                 if (path.m_Destination != Entity.Null && em.HasComponent<Game.Objects.OutsideConnection>(path.m_Destination)) continue;
-                var chosen = Decide(citizen, (path.m_Destination, path.m_Duration), false, economy, out bool judged);
+                var chosen = Decide(citizen, (path.m_Destination, path.m_Duration), false, economy, out bool judged, out bool waiting);
+                if (waiting) searchLeft++;
                 if (!judged || chosen == null) continue;
                 searchJudged++;
                 // What the game would do with its own answer, and what is best. No answer,
@@ -269,31 +280,10 @@ namespace SpatialDemand.Mod
                 double payout = company ? Payout(w, employees + 1) : 0;
                 vacancies.Add(new Vacancy
                 {
-                    Workplace = w, Prefab = em.GetComponentData<PrefabRef>(w).m_Prefab, Position = em.GetComponentData<Transform>(building).m_Position,
+                    Workplace = w, Prefab = em.GetComponentData<PrefabRef>(w).m_Prefab, Building = building, Position = em.GetComponentData<Transform>(building).m_Position,
                     Free = free, CityService = !company, PayoutPerWorker = payout, Employees = employees,
                 });
             }
-        }
-
-        // Game commute units per metre of straight line, from people in work now.
-        private void Calibrate(NativeArray<Entity> all)
-        {
-            var em = EntityManager;
-            var ratios = new List<double>();
-            int samples = Math.Min(all.Length, 3000);
-            int stride = Math.Max(1, all.Length / samples);
-            for (int i = 0; i < samples; i++)
-            {
-                var c = all[(cursor + i * stride) % all.Length];
-                if (!em.HasComponent<Worker>(c)) continue;
-                var w = em.GetComponentData<Worker>(c);
-                if (w.m_LastCommuteTime <= 1 || !Home(c, out _, out var home) || !WorkplacePosition(w.m_Workplace, out var at)) continue;
-                double d = math.distance(home.xz, at.xz);
-                if (d > 50) ratios.Add(w.m_LastCommuteTime / d);
-            }
-            if (ratios.Count < 20) return;
-            ratios.Sort();
-            unitsPerMetre = ratios[ratios.Count / 2];
         }
 
         private bool Home(Entity citizen, out Entity household, out float3 position)
@@ -332,9 +322,9 @@ namespace SpatialDemand.Mod
         // Works out the best choice for a person and, in the sweep under Apply, makes it.
         // The game's own answer, where there is one, is among the options. Null where the
         // person is not one this capability judges.
-        private Option? Decide(Entity citizen, (Entity destination, float duration)? game, bool apply, EconomyParameterData economy, out bool judged)
+        private Option? Decide(Entity citizen, (Entity destination, float duration)? game, bool apply, EconomyParameterData economy, out bool judged, out bool waiting)
         {
-            judged = false;
+            judged = false; waiting = false;
             var em = EntityManager;
             var data = em.GetComponentData<Citizen>(citizen);
             if (data.GetAge() != CitizenAge.Adult) return null;
@@ -362,6 +352,8 @@ namespace SpatialDemand.Mod
             var localWages = World.GetExistingSystemManaged<LocalWageSystem>();
             bool premiums = localWages != null && localWages.Applied;
             int education = data.GetEducationLevel();
+            var homeBuilding = renting.m_Property;
+            bool car = CitizenUtils.HouseholdHasCar(household, GetBufferLookup<Game.Vehicles.OwnedVehicle>(true), GetComponentLookup<Game.Vehicles.PersonalCar>(true));
 
             var options = new List<Option>();
             var notWorking = new Option { Current = !working, Money = new JobOption { NetPay = notWorkingPay } };
@@ -373,9 +365,12 @@ namespace SpatialDemand.Mod
                     ? Payout(worker.m_Workplace, em.GetBuffer<Employee>(worker.m_Workplace, true).Length) : 0;
                 double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
-                // Estimated from distance as every other job is, so that the comparison is
-                // like for like; the game's own figure is one trip's, at one time of day.
-                double commute = WorkplacePosition(worker.m_Workplace, out var at) ? math.distance(home.xz, at.xz) * unitsPerMetre : worker.m_LastCommuteTime;
+                // By the route search as every other job is, so that the comparison is like
+                // for like; the commute the game last measured is used only where the
+                // search finds no route.
+                var workBuilding = em.HasComponent<PropertyRenter>(worker.m_Workplace) ? em.GetComponentData<PropertyRenter>(worker.m_Workplace).m_Property : worker.m_Workplace;
+                if (!travel.TryGet(homeBuilding, workBuilding, car, out float trip, out bool noRouteNow)) waiting = true;
+                double commute = noRouteNow ? worker.m_LastCommuteTime : trip;
                 current.CommuteUnits = (float)commute;
                 current.Money = new JobOption
                 {
@@ -406,7 +401,8 @@ namespace SpatialDemand.Mod
                 if (level < 0) continue;
                 double premium = premiums && !v.CityService && localWages!.Premiums.TryGetValue(v.Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(level), p) - economy.GetWage(level) : 0;
-                float units = (float)(math.distance(home.xz, v.Position.xz) * unitsPerMetre);
+                if (!travel.TryGet(homeBuilding, v.Building, car, out float units, out bool noRoute)) { waiting = true; continue; }
+                if (noRoute) continue;
                 options.Add(new Option
                 {
                     Job = v, Level = level, CommuteUnits = units,
@@ -418,6 +414,8 @@ namespace SpatialDemand.Mod
                     },
                 });
             }
+            // Every trip is asked for before giving up, so that they are all on their way.
+            if (waiting) return null;
             var scores = new List<double>(options.Count);
             foreach (var o in options)
             {
