@@ -740,6 +740,47 @@ bars respected, local wages and both diagnostics off.
   once. No shop, factory or office lot was cleared, so business proposals are still
   unjudged at this size, and company entry found no premises empty long enough.
 
+## Version 0.16.1 — judging and placing in the large city
+
+4 December, game 1.7.0f1, the benchmark city again, all five capabilities on Apply,
+demand bars ignored, fastest speed. Lots were cleared with the bulldozer so that the
+game would propose buildings; five builds in one session, each run a few minutes.
+
+- **Shops and flats judged at this size, first with 0.16.0.** Clearing three
+  downtown lots brought two shop proposals (fill prices 1,104,402 and 1,150,135
+  against rents of 1,140 and 5,684) and a block of 72 homes (5,672 against 31). All
+  were let through. No factory or office lot was cleared.
+- **What it showed: every building let through made the next proposal read the
+  whole market again.** Nine judgments cost 488 ms, 185 ms of it in one frame.
+  The view of homes or premises was dropped after each approval so that the next
+  proposal would count the new building.
+- **0.16.1 adds the approved building to the view instead.** Eleven judgments then
+  read the homes three times, 42 to 63 ms each, and cost 301 ms in all. The parts
+  are in the timing line: finding the street and its rent 71 ms for the eleven (32
+  the first time), a home's fill price 32 ms for nine, premises' fill price 47 ms
+  for two. Waiting for the game's jobs at that point in the frame took nothing.
+- **A proposal was rejected and replaced.** One shop building for a cleared lot had
+  no company that would take it ("would-not-fill", one compatible type); the game
+  proposed another building for the lot, which passed.
+- **Placing companies: most passes waited and then had nobody to place.** With
+  timers on the parts of a pass, one stretch of 16,384 frames had 816 of 2,048
+  passes wait for the game's jobs, 9.6 ms each, and 42 with anyone to quote.
+  Premises still being built counted as free, and a company of the other sector as
+  looking. Now a pass waits only where premises of its sector are free now and a
+  company of its sector is looking; what is free is asked first, since asking who
+  is looking is what waits (4 ms a pass when asked first).
+- **The mod's share after that:** 5.6% in the stretch after lots were cleared, then
+  4.4% and 4.5%; the same stretches before were 7.3 to 10.3% and 7.8%. 13 to 50
+  passes a stretch waited. What is left is mostly the sales meter and the seeker
+  recorder, about 3 s a stretch each, nearly all of it waiting for the game's jobs.
+- **Still there: one long frame when the company records are read again,** 130 to
+  220 ms every 8,192 frames, in whichever system asks first.
+- **A lot was approved twice in one run.** The second click of the bulldozer acts
+  where the pointer was before it, so it most likely cleared the building site the
+  first approval had just made. Not seen in the runs where each lot was clicked once.
+- **No errors in any run.** Not exercised: factory and office proposals, company
+  entry (no premises stood empty long enough), and a city that grows by itself.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.

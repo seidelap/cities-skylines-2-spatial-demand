@@ -508,6 +508,13 @@ on the game's benchmark city: see the [in-game checks](in-game-checks.md).
   wait is long.
 - **Timing in the log.** About every 16,384 frames one line says how long each
   system's updates took in that stretch, how many there were and the longest.
+- **0.16.1: a building let through is added to the market as it was read.** Before,
+  the view of homes or premises was dropped and the next proposal read the whole
+  market again, up to 185 ms in one frame in a city of 100,000.
+- **0.16.1: a business-sites pass waits only where a company of its sector can be
+  placed now.** Premises still being built no longer count as free, nor a company
+  of the other sector as looking; company entry likewise. The timing line also
+  shows the parts of judging a proposal and of a placement pass.
 
 ## Downstream effects of each thing the mod writes
 

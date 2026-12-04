@@ -11,16 +11,16 @@ nearby, instead of to citywide demand bars.
 - [In-game checks](docs/in-game-checks.md): what has been tried in the game.
 - [References](docs/references.md): where claims about the game come from.
 
-**Status: version 0.16, a test build.** Five capabilities and two displays are built
+**Status: version 0.16.1, a test build.** Five capabilities and two displays are built
 and have been run in the game (1.7.0f1) on a small city: business type by site, market
 land value, construction by fill price, site-led company entry and outside trade
 prices, with a demand display and a map view. Local wages is experimental. Everything
 is Off by default. What each version did in the game is in the
 [in-game checks](docs/in-game-checks.md). 0.16 is the first version run on a large
 city (the game's benchmark city), for up to an hour at a time; the mod's own
-work took 1% of the time there at normal speed and 4 to 7% at the fastest. That city
-has no vacant lots: construction was tested there on six cleared house lots only, and
-company entry not at all.
+work took 1% of the time there at normal speed and 4 to 6% at the fastest. That city
+has no vacant lots: construction was tested there on a dozen lots cleared by hand
+(houses, flats and shops), and company entry not at all.
 
 ## The rule every capability follows
 
