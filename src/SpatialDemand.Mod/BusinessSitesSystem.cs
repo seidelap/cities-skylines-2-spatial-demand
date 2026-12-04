@@ -147,13 +147,16 @@ namespace SpatialDemand.Mod
 
         private void Pass(bool apply, bool commercial)
         {
-            // With no premises free or being built there is nobody to place, and
-            // nobody to keep waiting either: a company is only kept waiting where it
-            // was quoted for premises and none paid. This is asked first because it
-            // waits only for the jobs that write tenant lists; asking which companies
-            // are looking waits for every job that touches a search, households' too.
+            // With no company of this sector looking, or no premises free now that
+            // one could use, there is nobody to place, and nobody to keep waiting
+            // either: a company is only kept waiting where it was quoted for premises
+            // and none paid. Premises still being built do not count; in a growing
+            // city some always are, and waiting for the game's jobs at every pass
+            // until they were finished was most of what the passes cost. Both
+            // questions wait for far fewer jobs than a pass does.
             long checkStarted = Timing.Start();
-            bool nothing = (market.Held.Count == 0 && market.FreePremisesNow() == 0) || (!market.HasSeekers && market.Held.Count == 0);
+            ulong looking = market.SeekersKey(commercial, out int lookingCount);
+            bool nothing = !market.HoldsAny(commercial) && (lookingCount == 0 || market.FreePremisesNow(commercial) == 0);
             Timing.Stop(Timing.Placing + "asking whether anything is free or looking", checkStarted);
             if (nothing) { Summary(); return; }
             uint frame = simulation.frameIndex;
@@ -164,10 +167,7 @@ namespace SpatialDemand.Mod
             // 256 frames. A company kept waiting has its search off and is not among
             // those looking; when the game switches it back on, that is a change.
             int sector = commercial ? 1 : 0;
-            checkStarted = Timing.Start();
             int open = market.PremisesOpen;
-            ulong looking = market.SeekersKey();
-            Timing.Stop(Timing.Placing + "asking whether anything changed", checkStarted);
             if (idle[sector] && open == lastOpen[sector] && looking == lastLooking[sector] && unchecked(frame - lastFull[sector]) < 256) { Summary(); return; }
             idle[sector] = true; lastOpen[sector] = open; lastLooking[sector] = looking; lastFull[sector] = frame;
             long partStarted = Timing.Start();

@@ -162,7 +162,7 @@ namespace SpatialDemand.Mod
 
         public override void Run(bool apply)
         {
-            // With no premises free there is nothing to call for, and no reason to
+            // With no premises free now there is nothing to call for, and no reason to
             // wait for the game's jobs or read the company records.
             if (market.FreePremisesNow() == 0)
             {

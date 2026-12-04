@@ -205,23 +205,31 @@ namespace SpatialDemand.Mod
             return list;
         }
 
-        public bool HasSeekers => !seekers.IsEmpty;
-
         // Read without waiting for the game's jobs, to tell whether anything has
         // changed since a pass that found nothing to do: how many buildings have
         // premises on the market or being built, and which companies are looking.
         public int PremisesOpen => premisesFree.CalculateEntityCountWithoutFiltering() + premisesBuilding.CalculateEntityCountWithoutFiltering();
 
-        // Premises a company could take now or once built, counted after waiting only
-        // for the jobs that write tenant lists, which is far less than all of them.
-        public int FreePremisesNow()
+        // Premises a company could take now, counted after waiting only for the jobs
+        // that write tenant lists, which is far less than all of them. Premises still
+        // being built are not counted: nobody can be placed in them yet. With a
+        // sector given, only premises a company of that sector could use.
+        public int FreePremisesNow(bool? commercial = null)
         {
             var em = EntityManager;
             em.CompleteDependencyBeforeRO<Renter>();
-            int free = premisesBuilding.CalculateEntityCountWithoutFiltering();
+            int free = 0;
             using var entities = premisesFree.ToEntityArray(Allocator.Temp);
             foreach (var b in entities)
             {
+                if (em.HasComponent<UnderConstruction>(b)) continue;
+                if (commercial.HasValue)
+                {
+                    var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
+                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                    var property = em.GetComponentData<BuildingPropertyData>(prefab);
+                    if ((commercial.Value ? property.m_AllowedSold : property.m_AllowedManufactured) == Resource.NoResource) continue;
+                }
                 bool taken = false;
                 foreach (var r in em.GetBuffer<Renter>(b, true))
                     if (em.HasComponent<CompanyData>(r.m_Renter)) { taken = true; break; }
@@ -230,12 +238,27 @@ namespace SpatialDemand.Mod
             return free;
         }
 
-        public ulong SeekersKey()
+        // Which companies of a sector are looking, as one number that changes when
+        // they do, and how many there are.
+        public ulong SeekersKey(bool commercial, out int count)
         {
+            var em = EntityManager;
             using var entities = seekers.ToEntityArray(Allocator.Temp);
-            ulong key = (ulong)entities.Length;
-            foreach (var e in entities) key = unchecked(key * 1099511628211UL ^ (uint)e.Index ^ ((ulong)(uint)e.Version << 32));
+            ulong key = 1469598103934665603UL;
+            count = 0;
+            foreach (var e in entities)
+            {
+                if (em.HasComponent<ServiceAvailable>(e) != commercial) continue;
+                count++;
+                key = unchecked(key * 1099511628211UL ^ (uint)e.Index ^ ((ulong)(uint)e.Version << 32));
+            }
             return key;
+        }
+
+        public bool HoldsAny(bool commercial)
+        {
+            foreach (var held in Held.Values) if (held.Commercial == commercial) return true;
+            return false;
         }
 
         // Reads seekers, premises, company records and site records. Call after completing
