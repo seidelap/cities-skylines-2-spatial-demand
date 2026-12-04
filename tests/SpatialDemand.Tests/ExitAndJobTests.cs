@@ -102,6 +102,27 @@ internal static class ExitAndJobTests
             Near(2, ViaChoice.Percentile(new[] { 3.0, 1, 2 }, 0.5));
             Near(3, ViaChoice.Percentile(new[] { 3.0, 1, 2 }, 0.9));
         });
+        test("landmarks bound a trip from below", () =>
+        {
+            // Landmark 0: 10 to a, 25 to b, so a to b is at least 15.
+            Near(15, ViaChoice.LowerBound(new[] { 10.0 }, new[] { 25.0 }, new[] { 12.0 }, new[] { 20.0 }));
+            // From a to landmark 1 costs 40, from b only 5: a to b is at least 35.
+            Near(35, ViaChoice.LowerBound(new[] { 10.0, 0 }, new[] { 25.0, 0 }, new[] { 12.0, 40 }, new[] { 20.0, 5 }));
+            Near(0, ViaChoice.LowerBound(new[] { double.NaN }, new[] { 3.0 }, new[] { 1.0 }, new[] { 9.0 }));
+        });
+        test("pruning searches only what could still win, and finds the best", () =>
+        {
+            var exact = new[] { 10.0, 12, 30, 50, 9 };
+            var low = new[] { 8.0, 11, 25, 45, 8.5 };
+            var high = new[] { 11.0, 14, 33, 60, 15 };
+            var (searched, found) = ViaChoice.Prune(low, high, exact, 0);
+            Assert.Equal(4, found);
+            // Lower bounds 8, 8.5 and then 11 against a best of 9 or less: two searched.
+            Assert.Equal(2, searched);
+            var (searched2, found2) = ViaChoice.Prune(low, high, exact, 0, new[] { 3 });
+            Assert.Equal(4, found2);
+            Assert.Equal(3, searched2);
+        });
         test("the benefit counts only for the days left of it", () =>
         {
             Near(800, JobChoice.AverageBenefit(800, 20, 12));

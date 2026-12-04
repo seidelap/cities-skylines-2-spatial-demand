@@ -23,11 +23,16 @@ namespace SpatialDemand.Mod
     // kilometre and asks the game for their routes. From some of them it chooses the
     // streets most routes pass; on the rest it compares "home to the street" plus "the
     // street to work", the least over the chosen streets, with the direct search made
-    // at the same time. It writes the result to the log and changes nothing.
+    // at the same time. It also takes a few streets at the city's edge as landmarks and
+    // measures how close the lower bound they give comes to the direct search; and, for
+    // some homes, how many of 30 workplaces would need an exact search to be sure of the
+    // best, with via points bounding from above and landmarks from below. It writes the
+    // result to the log and changes nothing.
     public partial class ViaSurveySystem : GameSystemBase, IDefaultSerializable
     {
         private const int SaveFormat = 1;
         private const int Sampled = 800, Testing = 200, MostVias = 64, TriedVias = 32;
+        private const int Landmarks = 8, Homes = 20, Candidates = 30, NearestAlways = 5;
         private const int Pool = 256, AskedPerUpdate = 64;
         private const float FarEnough = 1000f, NearAnEnd = 600f;
         private const uint GiveUpFrames = 8192;
@@ -43,17 +48,27 @@ namespace SpatialDemand.Mod
             public HashSet<Entity> Streets = new HashSet<Entity>();
             // Cost and time for each via, to it and from it; NaN where no route.
             public float2[] To = Array.Empty<float2>(), From = Array.Empty<float2>();
+            // Cost from each landmark to the home and to work, and from each to the landmark.
+            public double[] LandmarkToHome = Array.Empty<double>(), HomeToLandmark = Array.Empty<double>(),
+                            LandmarkToWork = Array.Empty<double>(), WorkToLandmark = Array.Empty<double>();
+            // This home's cost to other trips' workplaces, by their place in the test list.
+            public Dictionary<int, double> ToWorkOf = new Dictionary<int, double>();
         }
 
-        // Via -1: the direct search. Leg 0 to the via, 1 from it.
-        private struct Ask { public Trip Trip; public int Via, Leg; public uint Frame; }
+        private enum Kind { Direct, Via, Landmark, Pair }
+
+        // Via: leg 0 to the via, 1 from it. Landmark: leg 0 landmark to home, 1 home to
+        // landmark, 2 landmark to work, 3 work to landmark. Pair: from this home to the
+        // workplace of the test trip numbered Index.
+        private struct Ask { public Trip Trip; public Kind Kind; public int Index, Leg; public uint Frame; }
 
         private PathfindSetupSystem setup = null!;
         private SimulationSystem simulation = null!;
         private EntityQuery workers;
         private Stage stage;
         private readonly List<Trip> training = new List<Trip>(), testing = new List<Trip>();
-        private List<Entity> vias = new List<Entity>();
+        private List<Entity> vias = new List<Entity>(), landmarks = new List<Entity>();
+        private EntityQuery roads;
         private readonly Queue<Ask> inLine = new Queue<Ask>();
         private readonly Dictionary<Entity, Ask> waiting = new Dictionary<Entity, Ask>();
         private readonly Stack<Entity> spare = new Stack<Entity>();
@@ -73,13 +88,18 @@ namespace SpatialDemand.Mod
                 All = new[] { ComponentType.ReadOnly<Citizen>(), ComponentType.ReadOnly<Worker>(), ComponentType.ReadOnly<HouseholdMember>() },
                 None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
             });
+            roads = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Game.Net.Road>(), ComponentType.ReadOnly<Game.Net.Edge>(), ComponentType.ReadOnly<Game.Net.Curve>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
         }
 
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
             stage = Stage.Waiting;
-            training.Clear(); testing.Clear(); vias.Clear(); inLine.Clear(); waiting.Clear(); spare.Clear(); leftFromSave.Clear();
+            training.Clear(); testing.Clear(); vias.Clear(); landmarks.Clear(); inLine.Clear(); waiting.Clear(); spare.Clear(); leftFromSave.Clear();
             asked = gaveUp = 0;
         }
 
@@ -138,7 +158,7 @@ namespace SpatialDemand.Mod
                 started = frame;
                 stage = Stage.Routes;
                 Mod.Log.Info($"via-survey: asking for the routes of {training.Count} commutes to choose via points from; {testing.Count} more to test them on");
-                foreach (var t in training) inLine.Enqueue(new Ask { Trip = t, Via = -1 });
+                foreach (var t in training) inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Direct });
                 for (int i = 0; i < Pool; i++)
                 {
                     var e = em.CreateEntity();
@@ -194,15 +214,30 @@ namespace SpatialDemand.Mod
             {
                 var ask = inLine.Dequeue();
                 var trip = ask.Trip;
-                var via = ask.Via < 0 ? Entity.Null : vias[ask.Via];
-                var from = ask.Via >= 0 && ask.Leg == 1 ? via : trip.Home;
-                var to = ask.Via >= 0 && ask.Leg == 0 ? via : trip.Work;
+                Entity from = trip.Home, to = trip.Work;
+                bool fromStreet = false, toStreet = false;
+                switch (ask.Kind)
+                {
+                    case Kind.Via:
+                        if (ask.Leg == 0) { to = vias[ask.Index]; toStreet = true; }
+                        else { from = vias[ask.Index]; fromStreet = true; }
+                        break;
+                    case Kind.Landmark:
+                        var mark = landmarks[ask.Index];
+                        var place = ask.Leg < 2 ? trip.Home : trip.Work;
+                        if (ask.Leg % 2 == 0) { from = mark; fromStreet = true; to = place; }
+                        else { from = place; to = mark; toStreet = true; }
+                        break;
+                    case Kind.Pair:
+                        to = testing[ask.Index].Work;
+                        break;
+                }
                 if (!em.Exists(from) || !em.Exists(to)) continue;
                 var request = spare.Pop();
                 em.SetComponentData(request, new PathInformation { m_State = PathFlags.Pending });
                 em.GetBuffer<PathElement>(request).Clear();
                 queue.Enqueue(TravelTimeService.Item(request, from, to, true,
-                    wantRoute: ask.Via < 0, fromStreet: ask.Via >= 0 && ask.Leg == 1, toStreet: ask.Via >= 0 && ask.Leg == 0));
+                    wantRoute: ask.Kind == Kind.Direct, fromStreet: fromStreet, toStreet: toStreet));
                 ask.Frame = frame;
                 waiting[request] = ask;
                 asked++;
@@ -225,8 +260,13 @@ namespace SpatialDemand.Mod
                 bool route = !pending && info.m_Distance >= 0 && info.m_Destination != Entity.Null && (info.m_State & PathFlags.Failed) == 0;
                 var ask = kv.Value;
                 var trip = ask.Trip;
-                if (ask.Via >= 0)
-                    (ask.Leg == 0 ? trip.To : trip.From)[ask.Via] = route ? new float2(info.m_TotalCost, info.m_Duration) : new float2(float.NaN, float.NaN);
+                double cost = route ? info.m_TotalCost : double.NaN;
+                if (ask.Kind == Kind.Via)
+                    (ask.Leg == 0 ? trip.To : trip.From)[ask.Index] = route ? new float2(info.m_TotalCost, info.m_Duration) : new float2(float.NaN, float.NaN);
+                else if (ask.Kind == Kind.Landmark)
+                    (ask.Leg == 0 ? trip.LandmarkToHome : ask.Leg == 1 ? trip.HomeToLandmark : ask.Leg == 2 ? trip.LandmarkToWork : trip.WorkToLandmark)[ask.Index] = cost;
+                else if (ask.Kind == Kind.Pair)
+                    trip.ToWorkOf[ask.Index] = cost;
                 else if (route)
                 {
                     trip.Direct = info;
@@ -269,19 +309,137 @@ namespace SpatialDemand.Mod
                 return;
             }
             int tried = Math.Min(TriedVias, vias.Count);
+            ChooseLandmarks();
             foreach (var t in testing)
             {
                 t.To = Enumerable.Repeat(new float2(float.NaN, float.NaN), tried).ToArray();
                 t.From = (float2[])t.To.Clone();
+                t.LandmarkToHome = Enumerable.Repeat(double.NaN, landmarks.Count).ToArray();
+                t.HomeToLandmark = (double[])t.LandmarkToHome.Clone();
+                t.LandmarkToWork = (double[])t.LandmarkToHome.Clone();
+                t.WorkToLandmark = (double[])t.LandmarkToHome.Clone();
                 // A trip's direct search and its legs together, on the same traffic.
-                inLine.Enqueue(new Ask { Trip = t, Via = -1 });
+                inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Direct });
                 for (int v = 0; v < tried; v++)
                 {
-                    inLine.Enqueue(new Ask { Trip = t, Via = v, Leg = 0 });
-                    inLine.Enqueue(new Ask { Trip = t, Via = v, Leg = 1 });
+                    inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Via, Index = v, Leg = 0 });
+                    inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Via, Index = v, Leg = 1 });
                 }
+                for (int l = 0; l < landmarks.Count; l++)
+                    for (int leg = 0; leg < 4; leg++)
+                        inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Landmark, Index = l, Leg = leg });
             }
+            // Some homes' trips to other test trips' workplaces, for the pruning count.
+            for (int h = 0; h < Math.Min(Homes, testing.Count); h++)
+                foreach (int j in CandidatesFor(h))
+                    if (j != h) inLine.Enqueue(new Ask { Trip = testing[h], Kind = Kind.Pair, Index = j });
             stage = Stage.Legs;
+        }
+
+        // The street farthest from the middle of the test homes in each of eight
+        // directions: landmarks bound best from the edge of the city.
+        private void ChooseLandmarks()
+        {
+            var em = EntityManager;
+            landmarks.Clear();
+            if (testing.Count == 0 || roads.IsEmptyIgnoreFilter) return;
+            var middle = float2.zero;
+            foreach (var t in testing) middle += em.GetComponentData<Transform>(t.Home).m_Position.xz;
+            middle /= testing.Count;
+            var far = new Entity[Landmarks];
+            var reach = new float[Landmarks];
+            using var all = roads.ToEntityArray(Allocator.Temp);
+            foreach (var road in all)
+            {
+                var curve = em.GetComponentData<Game.Net.Curve>(road).m_Bezier;
+                var at = (curve.a.xz + curve.d.xz) * 0.5f - middle;
+                float d = math.length(at);
+                int sector = (int)math.floor((math.atan2(at.y, at.x) + math.PI) / (2 * math.PI) * Landmarks) % Landmarks;
+                if (d > reach[sector]) { reach[sector] = d; far[sector] = road; }
+            }
+            landmarks.AddRange(far.Where(e => e != Entity.Null));
+        }
+
+        // For a test home: the workplaces of the test trips nearest it and others spread
+        // over the rest, its own among them. The same list each time it is asked for.
+        private List<int> CandidatesFor(int h)
+        {
+            var em = EntityManager;
+            var home = em.GetComponentData<Transform>(testing[h].Home).m_Position.xz;
+            var byDistance = Enumerable.Range(0, testing.Count)
+                .OrderBy(j => math.distance(home, em.GetComponentData<Transform>(testing[j].Work).m_Position.xz)).ToList();
+            var list = byDistance.Take(Candidates / 2).ToList();
+            var rest = byDistance.Skip(Candidates / 2).ToList();
+            for (int k = 0; k < rest.Count && list.Count < Candidates; k += Math.Max(1, rest.Count / (Candidates - Candidates / 2))) list.Add(rest[k]);
+            if (!list.Contains(h)) list[list.Count - 1] = h;
+            return list;
+        }
+
+        private double Upper(Trip a, Trip b, int vias)
+        {
+            double best = double.PositiveInfinity;
+            for (int v = 0; v < Math.Min(vias, Math.Min(a.To.Length, b.From.Length)); v++)
+            {
+                double c = a.To[v].x + b.From[v].x;
+                if (c < best) best = c;
+            }
+            return best;
+        }
+
+        private double Lower(Trip a, Trip b) =>
+            ViaChoice.LowerBound(a.LandmarkToHome, b.LandmarkToWork, a.HomeToLandmark, b.WorkToLandmark);
+
+        private void ReportBounds()
+        {
+            var drove = testing.Where(t => t.Drove && t.Direct.m_TotalCost > 0).ToList();
+            var ratio = drove.Select(t => Lower(t, t) / t.Direct.m_TotalCost).ToList();
+            if (ratio.Count > 0)
+                Mod.Log.Info($"via-survey: {landmarks.Count} landmarks at the city's edge; lower bound / direct cost over {ratio.Count} trips: " +
+                             $"10th {ViaChoice.Percentile(ratio, 0.1):F2}, median {ViaChoice.Percentile(ratio, 0.5):F2}, 90th {ViaChoice.Percentile(ratio, 0.9):F2}; " +
+                             $"at least 0.8 {ratio.Count(r => r >= 0.8) / (double)ratio.Count:P0}, at least 0.5 {ratio.Count(r => r >= 0.5) / (double)ratio.Count:P0}; " +
+                             $"above the direct cost by more than 2% (the bound failing) {ratio.Count(r => r > 1.02) / (double)ratio.Count:P0}");
+            var under = drove.Select(t => Upper(t, t, TriedVias) / t.Direct.m_TotalCost).Where(r => !double.IsInfinity(r)).ToList();
+            if (under.Count > 0)
+                Mod.Log.Info($"via-survey: cost by {Math.Min(TriedVias, vias.Count)} via points below the direct cost by more than 2% (the direct search not the cheapest) {under.Count(r => r < 0.98) / (double)under.Count:P0} of {under.Count} trips");
+
+            // The pruning count: for each home, the least cost among its candidates.
+            double typical = ViaChoice.Percentile(drove.Select(t => (double)t.Direct.m_TotalCost), 0.5);
+            foreach (var (name, pay) in new[] { ("commute only", false), ("with pay differences up to a typical commute", true) })
+                foreach (var (rule, tolerance, nearest) in new[] { ("exact", 0.0, false), ("within 5%", 0.05, false), ("exact, 5 nearest always searched", 0.0, true) })
+                {
+                    var searched = new List<double>();
+                    int right = 0, homes = 0, possible = 0;
+                    for (int h = 0; h < Math.Min(Homes, testing.Count); h++)
+                    {
+                        var a = testing[h];
+                        if (!a.Drove) continue;
+                        var list = CandidatesFor(h);
+                        var exact = new List<double>();
+                        var low = new List<double>();
+                        var high = new List<double>();
+                        foreach (int j in list)
+                        {
+                            double e = j == h ? a.Direct.m_TotalCost : a.ToWorkOf.TryGetValue(j, out var c) ? c : double.NaN;
+                            if (double.IsNaN(e) || e <= 0) continue;
+                            // A made-up difference in pay, the same for a workplace each time.
+                            double offset = pay ? typical * ((uint)testing[j].Work.GetHashCode() * 2654435761u % 1000) / 1000.0 : 0;
+                            exact.Add(e + offset);
+                            // Not clipped at the exact figure: a failing bound must show as a wrong answer.
+                            low.Add(Lower(a, testing[j]) + offset);
+                            high.Add(Upper(a, testing[j], TriedVias) + offset);
+                        }
+                        if (exact.Count < 2) continue;
+                        homes++;
+                        possible += exact.Count;
+                        var first = nearest ? Enumerable.Range(0, Math.Min(NearestAlways, exact.Count)).ToList() : null;
+                        var (n, found) = ViaChoice.Prune(low, high, exact, tolerance, first);
+                        searched.Add(n);
+                        if (found >= 0 && exact[found] <= exact.Min() * (1 + tolerance) + 1e-6) right++;
+                    }
+                    if (homes == 0) continue;
+                    Mod.Log.Info($"via-survey: pruning, {name}, {rule}: of {possible / (double)homes:F0} workplaces a home, searched median {ViaChoice.Percentile(searched, 0.5):F0}, " +
+                                 $"90th {ViaChoice.Percentile(searched, 0.9):F0}, most {searched.Max():F0}; best found for {right} of {homes} homes");
+                }
         }
 
         private void Report(uint frame)
@@ -289,6 +447,7 @@ namespace SpatialDemand.Mod
             var drove = testing.Where(t => t.Drove).ToList();
             var routes = drove.Select(t => (ICollection<Entity>)t.Streets).ToList();
             Mod.Log.Info($"via-survey: {training.Count} routes to choose from, {drove.Count} of {testing.Count} test trips driven; {asked} searches ({gaveUp} given up) in {unchecked(frame - started)} frames");
+            ReportBounds();
             Mod.Log.Info("via-survey: share of test routes passing a chosen street: " +
                          string.Join(", ", new[] { 8, 16, 32, 64 }.Select(k => $"{k}: {ViaChoice.Covered(routes, vias, k):P0}")));
             foreach (int k in new[] { 8, 16, 32 })
@@ -325,7 +484,7 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             em.CompleteDependencyBeforeRW<PathInformation>();
             foreach (var e in waiting.Keys.Concat(spare).ToList()) if (em.Exists(e)) em.DestroyEntity(e);
-            waiting.Clear(); spare.Clear(); inLine.Clear(); training.Clear(); testing.Clear(); vias.Clear();
+            waiting.Clear(); spare.Clear(); inLine.Clear(); training.Clear(); testing.Clear(); vias.Clear(); landmarks.Clear();
         }
     }
 }
