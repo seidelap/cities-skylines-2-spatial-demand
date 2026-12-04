@@ -484,6 +484,10 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
     before the day shift starts, and ask for stable results (without the random
     cost the game otherwise puts on roads). Answers are kept per pair of home and
     workplace streets until the next morning; a person waits until theirs are in.
+  - Two ways of asking, chosen in the settings: one search a person (the default),
+    which reaches all the workplaces a person compares at once and stops at about
+    two hours one way, or one search a trip. A test switch lets searches out at
+    any hour.
   - A separate measurement, off by default, checks whether times through a few much
     used streets ("via points") would be close enough to direct searches.
   - It acts in two places: the answers of the game's own job search, just before the

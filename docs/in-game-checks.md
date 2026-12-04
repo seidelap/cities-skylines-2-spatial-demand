@@ -900,6 +900,28 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
     units, around 5%, and mostly through one via street. Ending and starting each
     leg on one chosen lane would close it.
 
+- **One search a person** (a later build the same evening, with searches let out
+  at any hour for the test). The mod hands the game's search queue the lanes in
+  front of the home and of each workplace the person compares, and reads the time
+  to each from one answer.
+  - It works: 6,005 searches in a stretch of 16,384 frames, all but 32 answered and
+    none given up, an answer in 47 frames on average. The first try was refused by
+    the game (more than one kind of access restriction among the ends); lanes
+    behind a restriction are now left out, as the game's own setup does.
+  - But it was no faster at first: the stretch took 892 s, against 627 to 682 s
+    with no searches sent and 865 s with one search a trip. Granit had only 4 to 10
+    workplaces with jobs open, so a person's nearest openings lay across the city
+    and each search covered most of it.
+  - With each search stopped at about two hours one way: 4,491 searches, 59,886 of
+    the 131,655 places asked for reached in that time, an answer in 57 frames; the
+    stretch took 735 s (about 10% slower than with no searches) and the line of
+    homes waiting was empty. The mod's own work was 4.6% of the time, a third of
+    it judging the game's job search answers.
+  - People: of 93 judged, 1 moved, none quit, 68 stayed; of 24 job search answers
+    judged, 17 were changed. Pay offered ran to 8,000 to 12,500 a day, most of it
+    the company payout, against a benefit of up to 667.
+  - In the stretch before the cap, 10 of 108 judged quit: not looked into.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
