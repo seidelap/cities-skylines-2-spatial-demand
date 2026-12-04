@@ -19,7 +19,8 @@ is Off by default. What each version did in the game is in the
 [in-game checks](docs/in-game-checks.md). 0.16 is the first version run on a large
 city (the game's benchmark city), for up to an hour at a time; the mod's own
 work took 1% of the time there at normal speed and 4 to 7% at the fastest. That city
-has no vacant lots, so construction and company entry are untested at that size.
+has no vacant lots: construction was tested there on six cleared house lots only, and
+company entry not at all.
 
 ## The rule every capability follows
 

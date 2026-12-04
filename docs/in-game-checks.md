@@ -683,9 +683,10 @@ bars respected, local wages and both diagnostics off.
 - **Business sites placed 20 companies in 17 minutes, all settled,** and turned 97
   away. None was being kept waiting at the end: with no premises free a company has
   no quote and is left to the game.
-- **Not exercised in this city:** construction and company entry. The city has no
-  vacant zoned lot: the game proposed no building in over an hour, with the citywide
-  demand bars respected and, later, ignored. At most one premises was free at a time.
+- **Not exercised in this city as it stands:** construction and company entry. The
+  city has no vacant zoned lot: the game proposed no building in over an hour, with
+  the citywide demand bars respected and, later, ignored. At most one premises was
+  free at a time. Construction was exercised later by clearing lots (below).
 - **Two more builds in the same session cut the waiting.** A pass is skipped while
   nothing has changed since one that placed nobody, and before any wait where no
   premises are free; the seeker recorder reads one update in four where the wait is
@@ -731,6 +732,13 @@ bars respected, local wages and both diagnostics off.
   sites placed a company within a minute, and trade prices started from the game's
   own, x1.004 where they had been x1.114 before the switch. Market land value was
   left on throughout and ran its check as usual.
+- **Construction in the large city, by bulldozing six houses.** With the demand
+  bars ignored the game proposed a house on each cleared lot within a minute, and
+  the gate judged all six: fill prices of 5,826 to 10,554 against street rents of
+  54 to 80, so all six were let through as "fills-above-floor" and none rejected.
+  Each judgment took at most 7 ms; the demand display's reading of them took 98 ms
+  once. No shop, factory or office lot was cleared, so business proposals are still
+  unjudged at this size, and company entry found no premises empty long enough.
 
 ## For every capability that is added
 
