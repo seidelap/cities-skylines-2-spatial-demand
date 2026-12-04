@@ -404,8 +404,10 @@ namespace SpatialDemand.Mod
             foreach (var sub in em.GetBuffer<Game.Net.SubLane>(street, true))
             {
                 var lane = sub.m_SubLane;
-                bool walk = em.HasComponent<Game.Net.PedestrianLane>(lane);
-                bool drive = car && em.HasComponent<Game.Net.CarLane>(lane);
+                // Lanes behind an access restriction are left out, as the game's own
+                // setup leaves them out: one search takes one kind of restriction at most.
+                bool walk = em.HasComponent<Game.Net.PedestrianLane>(lane) && em.GetComponentData<Game.Net.PedestrianLane>(lane).m_AccessRestriction == Entity.Null;
+                bool drive = car && em.HasComponent<Game.Net.CarLane>(lane) && em.GetComponentData<Game.Net.CarLane>(lane).m_AccessRestriction == Entity.Null;
                 if ((!walk && !drive) || !em.HasComponent<Game.Net.Curve>(lane)) continue;
                 var curve = em.GetComponentData<Game.Net.Curve>(lane).m_Bezier;
                 var a = curve.a.xz; var d = curve.d.xz - a;
