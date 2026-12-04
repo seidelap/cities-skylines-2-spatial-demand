@@ -373,7 +373,8 @@ namespace SpatialDemand.Mod
             for (int now = 0; lineMany.Count > 0 && spareMany.Count > 0 && now < MaxAskedManyPerUpdate; now++)
             {
                 var key = lineMany.Dequeue();
-                if (!wantedMany.Remove(key, out var places)) continue;
+                if (!wantedMany.TryGetValue(key, out var places)) continue;
+                wantedMany.Remove(key);
                 if (!em.Exists(key.Home)) continue;
                 var list = places.Where(b => em.Exists(b)).ToList();
                 var action = Many(key.Home, list, key.Car, out int ends);
