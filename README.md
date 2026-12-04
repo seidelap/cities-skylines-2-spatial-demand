@@ -17,7 +17,7 @@ land value, construction by fill price, site-led company entry and outside trade
 prices, with a demand display and a map view. Local wages is experimental. Everything
 is Off by default. What each version did in the game is in the
 [in-game checks](docs/in-game-checks.md). 0.16 is the first version run on a large
-city (the game's benchmark city), for up to an hour at a time; the mod's own
+city (the game's benchmark city, 106,000 people, and a downloaded city of 200,000), for up to an hour at a time; the mod's own
 work took 1% of the time there at normal speed and 4 to 6% at the fastest. That city
 has no vacant lots: construction was tested there on a dozen lots cleared by hand
 (houses, flats and shops), and company entry not at all.

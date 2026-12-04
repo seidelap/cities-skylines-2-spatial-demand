@@ -781,6 +781,29 @@ game would propose buildings; five builds in one session, each run a few minutes
 - **No errors in any run.** Not exercised: factory and office proposals, company
   entry (no premises stood empty long enough), and a city that grows by itself.
 
+## Version 0.16.1 — a city of 200,000 (Granit)
+
+4 December, game 1.7.0f1. "Granit - Vanilla City 200k Inhabitans" by Tandurin92 from
+Paradox Mods (made on 1.6, no mods, no DLC), 198,208 people, 4,496 road segments,
+2,161 with buildings. All five capabilities on Apply; the game ran it at about 22 to
+34 simulation frames a second at the fastest speed.
+
+- **Loads and runs, no errors.** Market land value took first sight of the city
+  (average 95.65). After the mod's own autosave was loaded, it read back 27,200
+  home seekers, 1,190 shops' measurements and 4,496 streets' records.
+- **No building proposed in 18 minutes,** with the citywide demand bars respected
+  and then ignored: this city has no vacant zoned lot either. Company entry found no
+  premises empty long enough. Construction and company entry were not exercised.
+- **The mod's share: 1.1 to 2.7% of the time,** the largest part being the
+  business-sites passes asking whether any premises were free, 4.2 to 4.8 s a
+  stretch. A "none free" answer is now kept until a building comes onto or goes off
+  the market, or for 256 frames: that part fell to 0.5 to 0.8 s and the share to
+  1.9%. What is left is the sales meter and the seeker recorder, 3 to 4 s a stretch
+  each.
+- **The land value check took 940 ms once,** in a single frame. Bids for homes fell
+  on 9 of 1,461 full home streets, as in the benchmark city. Of 760 full business
+  streets 400 were looked at, and no company looking for premises bid on any.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
