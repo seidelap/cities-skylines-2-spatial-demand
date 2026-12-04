@@ -718,6 +718,19 @@ bars respected, local wages and both diagnostics off.
   menu when the last save is this one. And a setting changed in the options screen
   and changed back was written to the settings file after the first change only,
   when the game was then closed by force.
+- **Another 53 minutes at the fastest speed, no errors,** until the test machine
+  stopped at its time limit. The mod's work took 4.4 to 6.7% of the time over each
+  stretch. 52,156 seekers were recorded by the end, so each one looked at stood for
+  175; bids were still on 8 of 591 full home streets.
+- **Switching the other four capabilities off and on in the running game,** after
+  loading that last autosave. Off: business sites and company entry logged their
+  mode change and, once both were off, "the game's search for industrial premises
+  handed back as it was"; trade prices logged "32 product prices restored";
+  construction logged its mode change. No company was being held at the time. On
+  again three minutes later: the industrial search was narrowed again, business
+  sites placed a company within a minute, and trade prices started from the game's
+  own, x1.004 where they had been x1.114 before the switch. Market land value was
+  left on throughout and ran its check as usual.
 
 ## For every capability that is added
 
