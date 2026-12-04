@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Colossal.Serialization.Entities;
 using Game;
 using Game.Agents;
 using Game.Buildings;
@@ -34,15 +35,20 @@ namespace SpatialDemand.Mod
     // Two places: the game's own job search, whose answer is judged just before the
     // game acts on it (and changed to the best choice), and a sweep that looks at a
     // few hundred people at a time, in work or not, so that people in work move too.
-    // Observe logs what people would do. Apply moves them. Nothing is kept between
-    // checks, so nothing is saved, and Release has nothing to hand back.
-    public partial class JobChoiceSystem : CapabilitySystem
+    // Observe logs what people would do. Apply moves them. Release has nothing to hand
+    // back. Each company's cash, averaged over about a day, is what its payout is
+    // judged by; that average is saved with the city.
+    public partial class JobChoiceSystem : CapabilitySystem, IDefaultSerializable
     {
+        private const int SaveFormat = 1;
+        private struct Cash { public double Average; public uint Frame; }
+        private readonly Dictionary<Entity, Cash> cash = new Dictionary<Entity, Cash>();
+        private EntityQuery payers;
+        private uint lastCashFrame = uint.MaxValue;
         private const int PeoplePerSweep = 300;
         private const int NearestJobs = 24;
         // Wellbeing points a change has to gain.
         private const double Reluctance = 1;
-        private const double WellbeingLeast = -40, WellbeingMost = 40;
 
         private sealed class Vacancy
         {
@@ -105,9 +111,67 @@ namespace SpatialDemand.Mod
                 None = new[] { ComponentType.ReadOnly<Deleted>() },
             });
             economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
+            payers = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<CompanyData>(), ComponentType.ReadOnly<Employee>(), ComponentType.ReadOnly<Resources>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
         }
 
-        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; unitsPerMetre = double.NaN; }
+        public void SetDefaults(Context context) => cash.Clear();
+
+        public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
+        {
+            var em = EntityManager;
+            var live = cash.Where(kv => em.Exists(kv.Key)).ToList();
+            writer.Write(SaveFormat);
+            writer.Write(live.Count);
+            foreach (var kv in live) { writer.Write(kv.Key); writer.Write(kv.Value.Average); writer.Write(kv.Value.Frame); }
+        }
+
+        public void Deserialize<TReader>(TReader reader) where TReader : IReader
+        {
+            cash.Clear();
+            reader.Read(out int format);
+            if (!KnownFormat(CapabilityName, format, SaveFormat)) return;
+            reader.Read(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                reader.Read(out Entity company); reader.Read(out double average); reader.Read(out uint frame);
+                if (company != Entity.Null) cash[company] = new Cash { Average = average, Frame = frame };
+            }
+            if (RequestedMode == CapabilityMode.Off) { cash.Clear(); return; }
+            Mod.Log.Info($"job-choice read {cash.Count} companies' average cash from the save (format {format})");
+        }
+
+        // Each company's cash into its average, at most every 256 frames.
+        private void UpdateCash(uint frame)
+        {
+            if (lastCashFrame != uint.MaxValue && unchecked(frame - lastCashFrame) < 256) return;
+            lastCashFrame = frame;
+            var em = EntityManager;
+            var seen = new HashSet<Entity>();
+            using var entities = payers.ToEntityArray(Allocator.Temp);
+            foreach (var c in entities)
+            {
+                seen.Add(c);
+                double money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Resources>(c, true));
+                bool first = !cash.TryGetValue(c, out var before);
+                double days = first ? 0 : unchecked(frame - before.Frame) / (double)GameReads.FramesPerDay;
+                cash[c] = new Cash { Average = JobChoice.Smooth(before.Average, money, days, first), Frame = frame };
+            }
+            foreach (var gone in cash.Keys.Where(k => !seen.Contains(k)).ToList()) cash.Remove(gone);
+        }
+
+        // What each worker can expect from the company's payout a day: the game pays an
+        // eighth of a company's cash a day in equal shares, judged by its average cash.
+        private double Payout(Entity company, int staffAfter)
+        {
+            if (!cash.TryGetValue(company, out var c) || c.Average <= 0) return 0;
+            return c.Average / 8.0 / Math.Max(1, staffAfter);
+        }
+
+        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; unitsPerMetre = double.NaN; cash.Clear(); lastCashFrame = uint.MaxValue; }
         protected override void SwitchedOff() => ForgetCity();
         public override void Release() { }
         public override void Maintain() { }
@@ -121,6 +185,7 @@ namespace SpatialDemand.Mod
             uint frame = simulation.frameIndex;
             var economy = economyQuery.GetSingleton<EconomyParameterData>();
             costs.Refresh(frame);
+            UpdateCash(frame);
             ReadVacancies(frame);
             using var all = people.ToEntityArray(Allocator.Temp);
             if (all.Length == 0) return;
@@ -152,6 +217,7 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             uint frame = simulation.frameIndex;
             var economy = economyQuery.GetSingleton<EconomyParameterData>();
+            UpdateCash(frame);
             ReadVacancies(frame);
             if (double.IsNaN(unitsPerMetre)) return;
             using var entities = searches.ToEntityArray(Allocator.Temp);
@@ -194,13 +260,7 @@ namespace SpatialDemand.Mod
                 if (building == Entity.Null || !em.HasComponent<Transform>(building)) continue;
                 bool company = em.HasComponent<CompanyData>(w);
                 int employees = em.GetBuffer<Employee>(w, true).Length;
-                double payout = 0;
-                if (company && em.HasBuffer<Resources>(w))
-                {
-                    int money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Resources>(w, true));
-                    // The game pays an eighth of a company's money a day, in equal shares.
-                    if (money > 0) payout = money / 8.0 / (employees + 1);
-                }
+                double payout = company ? Payout(w, employees + 1) : 0;
                 vacancies.Add(new Vacancy
                 {
                     Workplace = w, Prefab = em.GetComponentData<PrefabRef>(w).m_Prefab, Position = em.GetComponentData<Transform>(building).m_Position,
@@ -303,12 +363,8 @@ namespace SpatialDemand.Mod
             if (working)
             {
                 var current = new Option { Current = true, Level = worker.m_Level, CommuteUnits = worker.m_LastCommuteTime };
-                double payout = 0;
-                if (!currentCityService && em.HasBuffer<Resources>(worker.m_Workplace) && em.HasBuffer<Employee>(worker.m_Workplace))
-                {
-                    int money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Resources>(worker.m_Workplace, true));
-                    if (money > 0) payout = money / 8.0 / Math.Max(1, em.GetBuffer<Employee>(worker.m_Workplace, true).Length);
-                }
+                double payout = !currentCityService && em.HasBuffer<Employee>(worker.m_Workplace)
+                    ? Payout(worker.m_Workplace, em.GetBuffer<Employee>(worker.m_Workplace, true).Length) : 0;
                 double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
                 // Estimated from distance as every other job is, so that the comparison is
@@ -359,8 +415,10 @@ namespace SpatialDemand.Mod
             var scores = new List<double>(options.Count);
             foreach (var o in options)
             {
+                // The game's own wellbeing curve, without the limits the game puts on the
+                // result, and where the curve is flat a little for more spare money.
                 double spare = JobChoice.Spare(o.Money, other, homeCost, members.Length, share);
-                o.Score = Math.Min(WellbeingMost, Math.Max(WellbeingLeast, adapter.ConsumptionWellbeing(spare)));
+                o.Score = adapter.ConsumptionWellbeing(spare) + JobChoice.SpareTieBreak * spare;
                 scores.Add(o.Score);
             }
             int currentIndex = options.FindIndex(o => o.Current);
@@ -400,7 +458,7 @@ namespace SpatialDemand.Mod
             if (em.HasComponent<TravelPurpose>(citizen))
             {
                 var purpose = em.GetComponentData<TravelPurpose>(citizen).m_Purpose;
-                if (purpose == Purpose.GoingToWork || purpose == Purpose.Working) em.RemoveComponent<TravelPurpose>(citizen);
+                if (purpose == Game.Citizens.Purpose.GoingToWork || purpose == Game.Citizens.Purpose.Working) em.RemoveComponent<TravelPurpose>(citizen);
             }
             em.RemoveComponent<Worker>(citizen);
         }

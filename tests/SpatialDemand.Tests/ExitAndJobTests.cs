@@ -57,8 +57,16 @@ internal static class ExitAndJobTests
         test("commuting costs its time at a share of hourly pay", () =>
         {
             var o = new JobOption { NetPay = 1000, CommuteHours = 1, HourlyPay = 100 };
-            Near(100, JobChoice.CommuteCost(o, 0.5));
-            Near((500 + 1000 - 300 - 100) / 2.0, JobChoice.Spare(o, 500, 300, 2, 0.5));
+            // One hour each way at 100 an hour, half valued, doubled at the comfort limit.
+            Near(200, JobChoice.CommuteCost(o, 0.5));
+            Near((500 + 1000 - 300 - 200) / 2.0, JobChoice.Spare(o, 500, 300, 2, 0.5));
+            // Five hours costs 30 hours' worth, not 5.
+            Near(0.5 * 2 * 5 * 6 * 100, JobChoice.CommuteCost(new JobOption { CommuteHours = 5, HourlyPay = 100 }, 0.5));
+        });
+        test("payout smoothing forgets over about a day", () =>
+        {
+            Near(800, JobChoice.Smooth(double.NaN, 800, 0, true));
+            Near(100 * Math.Exp(-1), JobChoice.Smooth(100, 0, 1, false));
         });
         test("choose the best, but stay unless it beats the current by the reluctance", () =>
         {

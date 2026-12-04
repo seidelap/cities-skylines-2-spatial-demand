@@ -76,8 +76,28 @@ namespace SpatialDemand.Core
         public static double NetWage(double wage, double minimumEarnings, double taxPercent) =>
             wage - Math.Max(0, wage - minimumEarnings) * taxPercent / 100.0;
 
-        public static double CommuteCost(JobOption option, double valueShare) =>
-            Math.Max(0, valueShare) * 2 * option.CommuteHours * Math.Max(0, option.HourlyPay);
+        // A commute of this many hours one way costs twice what the time alone would;
+        // the cost grows with the square of the time beyond that, so that a very long
+        // commute is not bought by a little more pay.
+        public const double ComfortHours = 1;
+
+        public static double CommuteCost(JobOption option, double valueShare)
+        {
+            double h = option.CommuteHours;
+            return Math.Max(0, valueShare) * 2 * h * (1 + h / ComfortHours) * Math.Max(0, option.HourlyPay);
+        }
+
+        // A rolling average that forgets with a time constant of a day.
+        public static double Smooth(double average, double value, double daysSince, bool first)
+        {
+            if (first || double.IsNaN(average)) return value;
+            double keep = Math.Exp(-Math.Max(0, daysSince));
+            return average * keep + value * (1 - keep);
+        }
+
+        // Where the game's wellbeing curve has flattened, more spare money still counts
+        // a little, so that options are not tied; well under the reluctance to change.
+        public const double SpareTieBreak = 1e-5;
 
         // Each person's spare money a day with this option.
         public static double Spare(JobOption option, double otherIncome, double homeCost, int householdSize, double valueShare) =>
