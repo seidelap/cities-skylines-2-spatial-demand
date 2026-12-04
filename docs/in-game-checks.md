@@ -816,7 +816,7 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
   expected, a rolling year of -290,219 to -3,790,031), had a worth of -13,399 to
   -136,368 against a limit of nothing, and stood where another type would keep
   11,369 to 1,039,991 a day. Business sites refilled five of the premises within
-  two minutes, with the type the comparison had named: where the best type would
+  two minutes, at the figure the comparison had given: where the best type would
   keep 1,039,991 a day, a convenience food shop was placed with 1,039,991 left.
 - **About 30 of 2,246 companies were below their limit** at any time; the game's
   own -5,000,000 would have caught none of them.
