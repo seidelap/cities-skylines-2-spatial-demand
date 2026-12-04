@@ -469,18 +469,23 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
   with a job open at their level, the job they have, and not working (with the
   unemployment benefit while it lasts), by the game's own curve of wellbeing from
   spare money a day per person in the household, without the limits the game puts
-  on the result. Changing takes a point of wellbeing to beat.
+  on the result. Leaving a job takes two points of wellbeing to beat, the same
+  reluctance as moving home; taking one from out of work takes none. The benefit
+  counts only for the days a person has left of it, averaged over a year.
   - Pay is the wage after income tax, the local wage premium where local wages are
     applied, and the worker's share of the company's payout, judged by the company's
     money averaged over about a day (saved with the city).
   - Commuting costs time at a share of the job's hourly pay (0.5 by default), and
     more than in proportion: an hour each way costs twice its time, five hours six
     times.
-  - No commute is measured for a job a person does not have, so every commute is
-    estimated from straight-line distance, with the time per metre taken from people
-    in work now (the middle of up to 3,000). Nobody is judged before that is known.
+  - Every commute, the current job's included, comes from the game's own route
+    search, so that they compare like for like. Answers are kept for two game days
+    per pair of home and workplace streets; a person waits until theirs are in.
   - It acts in two places: the answers of the game's own job search, just before the
-    game hires on them, and a sweep of 300 residents every 1,024 frames.
+    game hires on them, and a sweep that looks at a person in work every three game
+    days and at one out of work every day, at most 300 judged every 1,024 frames.
+  - A change of job, or a first job, is kept for 12 days (a game year): the person
+    is not looked at, and the game's search cannot move them.
 - **Not built:** travel to work in the mod's own home model. The game's home search
   does count it: it searches by route from the workplace of the household's first
   worker, with each home's score as part of the cost. The mod ranks homes by score

@@ -849,6 +849,14 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
   in all was 4.0 to 7.5%. Too much; not yet cut.
 - **Not built:** travel to work in the mod's home model. Not exercised: the two
   capabilities switched off again in a running game.
+- **Travel times by the game's route search** (a later build the same day, kept per
+  pair of streets): of 607 people judged, 12 moved, 89 quit and 412 stayed. All
+  129,856 answers found a route, taking 63 frames each on average. But the
+  simulation ran about a third slower (865 s for 16,384 frames against 527 to 692 s
+  before), with 12,949 searches still in line. Too slow as it stands.
+- **Changed since and not yet run:** the reluctance to leave a job, none for taking
+  one from out of work, checks every three days, a new job kept for a year, and the
+  benefit counted only for the days left of it.
 
 ## For every capability that is added
 
