@@ -256,6 +256,9 @@ game's accounts, and how market land value and the staffing projection work.
   are applied.
 - **Left as it is.** The local wage premium still climbs wherever jobs stay open and
   nobody nearby is out of work, and the game's job search does not react to it.
+- **Decided for when workers choose jobs by pay (not built).** Pay at a workplace is
+  to count the game's payout as well as the wage and the premium: once a day a
+  company with cash pays an eighth of it to its workers' households in equal shares.
 
 ### Built in 0.12
 
