@@ -152,19 +152,19 @@ namespace SpatialDemand.Mod
             // either: a company is only kept waiting where it was quoted for premises
             // and none paid. Premises still being built do not count; in a growing
             // city some always are, and waiting for the game's jobs at every pass
-            // until they were finished was most of what the passes cost. Both
-            // questions wait for far fewer jobs than a pass does.
+            // until they were finished was most of what the passes cost. What is
+            // free is asked first: it waits only for the jobs that write tenant
+            // lists, while asking who is looking waits for every job that touches a
+            // search, households' too, which in a large city is most of a pass's wait.
+            bool holding = market.HoldsAny(commercial);
             long checkStarted = Timing.Start();
+            bool nothing = !holding && market.FreePremisesNow(commercial) == 0;
+            Timing.Stop(Timing.Placing + "asking what is free", checkStarted);
+            if (nothing) { Summary(); return; }
+            checkStarted = Timing.Start();
             ulong looking = market.SeekersKey(commercial, out int lookingCount);
             Timing.Stop(Timing.Placing + "asking who is looking", checkStarted);
-            bool nothing = !market.HoldsAny(commercial) && lookingCount == 0;
-            if (!nothing && !market.HoldsAny(commercial))
-            {
-                checkStarted = Timing.Start();
-                nothing = market.FreePremisesNow(commercial) == 0;
-                Timing.Stop(Timing.Placing + "asking what is free", checkStarted);
-            }
-            if (nothing) { Summary(); return; }
+            if (!holding && lookingCount == 0) { Summary(); return; }
             uint frame = simulation.frameIndex;
             // A pass has to wait for the game's jobs before it reads anything, which in
             // a large city takes longer than the pass itself. So after a pass that
