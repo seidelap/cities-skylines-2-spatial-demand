@@ -95,9 +95,14 @@ namespace SpatialDemand.Core
             return average * keep + value * (1 - keep);
         }
 
-        // A person in work looks at jobs again only after this many game days: a year,
-        // as a game day stands for a month. Someone out of work looks every time.
-        public const double CooldownDays = 12;
+        // A person in work looks at jobs every few game days, and not at all for a year
+        // after a change of job (a game day stands for a month). Someone out of work
+        // looks every day.
+        public const double CheckDays = 3, CheckDaysNotWorking = 1, CooldownDays = 12;
+
+        // Whether fewer than this many game days have passed, across a frame counter wrap.
+        public static bool Within(uint now, uint since, double days, uint framesPerDay) =>
+            unchecked(now - since) < days * framesPerDay;
 
         // Changing jobs takes the same reluctance as moving home: the home market's stay
         // bonus is 20 points of the home score, which the game weights ten to a point of

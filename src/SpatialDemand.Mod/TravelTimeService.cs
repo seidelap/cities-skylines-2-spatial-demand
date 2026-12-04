@@ -21,8 +21,8 @@ namespace SpatialDemand.Mod
     // worker's last commute in.
     //
     // The game answers some frames later, so answers are kept: one for each pair of
-    // map squares of 256 metres (the square the home is in, the square the workplace
-    // is in) with and without a car, for two game days, after which it is asked again while the old
+    // streets (the street the home is on, the street the workplace is on) with and
+    // without a car, for two game days, after which it is asked again while the old
     // answer goes on being used. A caller that asks for a pair not yet known is told
     // so, and the pair is put in line. Nothing here changes the city: a request is a
     // small entity of the mod's own that carries the game's answer. A few hundred of
@@ -35,18 +35,13 @@ namespace SpatialDemand.Mod
         private const int MaxWaiting = 256, MaxAskedPerUpdate = 64, MaxInLine = 20000;
         private const uint KeepFrames = 2 * GameReads.FramesPerDay, GiveUpFrames = 4096;
 
-        // Trips between the same two squares share one answer: a few hundred metres at
-        // either end matter little against a commute, and pairs of streets were far too
-        // many for the game's search to answer in a large city.
-        private const float Square = 256f;
-
         private struct Key : IEquatable<Key>
         {
-            public int FromX, FromZ, ToX, ToZ;
+            public Entity From, To;
             public bool Car;
-            public bool Equals(Key other) => FromX == other.FromX && FromZ == other.FromZ && ToX == other.ToX && ToZ == other.ToZ && Car == other.Car;
+            public bool Equals(Key other) => From == other.From && To == other.To && Car == other.Car;
             public override bool Equals(object obj) => obj is Key k && Equals(k);
-            public override int GetHashCode() => unchecked((((FromX * 397 ^ FromZ) * 397 ^ ToX) * 397 ^ ToZ) * 2 ^ (Car ? 1 : 0));
+            public override int GetHashCode() => unchecked(From.GetHashCode() * 397 ^ To.GetHashCode() * 31 ^ (Car ? 1 : 0));
         }
 
         private struct Answer { public float Units; public uint Frame; public bool None; }
@@ -110,15 +105,14 @@ namespace SpatialDemand.Mod
             }
         }
 
-        // The map square a building is in, which is what answers are kept by.
-        private bool Cell(Entity building, out int x, out int z)
+        // The street a building is on, which is what answers are kept by.
+        private bool Street(Entity building, out Entity street)
         {
-            x = z = 0;
+            street = Entity.Null;
             var em = EntityManager;
-            if (building == Entity.Null || !em.Exists(building) || !em.HasComponent<Game.Objects.Transform>(building)) return false;
-            var p = em.GetComponentData<Game.Objects.Transform>(building).m_Position;
-            x = (int)Math.Floor(p.x / Square); z = (int)Math.Floor(p.z / Square);
-            return true;
+            if (building == Entity.Null || !em.Exists(building) || !em.HasComponent<Building>(building)) return false;
+            street = em.GetComponentData<Building>(building).m_RoadEdge;
+            return street != Entity.Null;
         }
 
         // The trip's time in the game's commute units. False where it is not known yet
@@ -127,8 +121,8 @@ namespace SpatialDemand.Mod
         public bool TryGet(Entity fromBuilding, Entity toBuilding, bool car, out float units, out bool noRoute)
         {
             units = 0; noRoute = false;
-            if (!Cell(fromBuilding, out int fx, out int fz) || !Cell(toBuilding, out int tx, out int tz)) { noRoute = true; return true; }
-            var key = new Key { FromX = fx, FromZ = fz, ToX = tx, ToZ = tz, Car = car };
+            if (!Street(fromBuilding, out var from) || !Street(toBuilding, out var to)) { noRoute = true; return true; }
+            var key = new Key { From = from, To = to, Car = car };
             uint frame = simulation.frameIndex;
             if (known.TryGetValue(key, out var answer))
             {
@@ -226,7 +220,7 @@ namespace SpatialDemand.Mod
             if (unchecked(frame - lastSummary) >= 16384)
             {
                 lastSummary = frame;
-                Mod.Log.Info($"travel times: {known.Count} pairs of map squares known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
+                Mod.Log.Info($"travel times: {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
                              $"an answer took {(answered > 0 ? waitFrames / (double)answered : 0):F0} frames on average; {waiting.Count} waiting, {inLine.Count} in line");
             }
         }

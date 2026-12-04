@@ -68,6 +68,15 @@ internal static class ExitAndJobTests
             Near(800, JobChoice.Smooth(double.NaN, 800, 0, true));
             Near(100 * Math.Exp(-1), JobChoice.Smooth(100, 0, 1, false));
         });
+        test("looks every few days, and not for a year after a change", () =>
+        {
+            const uint day = 262144;
+            Assert.True(JobChoice.Within(2 * day, 0, JobChoice.CheckDays, day));
+            Assert.True(!JobChoice.Within(3 * day, 0, JobChoice.CheckDays, day));
+            Assert.True(JobChoice.Within(11 * day, 0, JobChoice.CooldownDays, day));
+            Assert.True(!JobChoice.Within(12 * day, 0, JobChoice.CooldownDays, day));
+            Assert.True(JobChoice.Within(100, uint.MaxValue - 100, 1, day));
+        });
         test("the benefit counts only for the days left of it", () =>
         {
             Near(800, JobChoice.AverageBenefit(800, 20, 12));
