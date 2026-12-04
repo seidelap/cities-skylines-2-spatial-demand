@@ -124,7 +124,7 @@ namespace SpatialDemand.Mod
         }
 
         // Whether it is the morning rush, when searches are sent.
-        public bool Rush => !economyQuery.IsEmptyIgnoreFilter &&
+        public bool Rush => (Mod.Settings?.TravelAnyHour ?? false) || !economyQuery.IsEmptyIgnoreFilter &&
             SpatialDemand.Core.JobChoice.RushHour(time.normalizedTime, economyQuery.GetSingleton<EconomyParameterData>().m_WorkDayStart);
 
         protected override void OnGamePreload(Purpose purpose, GameMode mode)

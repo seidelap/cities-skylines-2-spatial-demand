@@ -93,6 +93,8 @@ namespace SpatialDemand.Mod
         public bool ViaSurvey { get; set; }
         [SettingsUISection(AdvancedSection, JobsGroup)]
         public TravelSearchMode TravelSearch { get; set; }
+        [SettingsUISection(AdvancedSection, JobsGroup)]
+        public bool TravelAnyHour { get; set; }
 
         [SettingsUISection(Section, TradeGroup)]
         public CapabilityMode TradePrices { get; set; }
@@ -156,6 +158,7 @@ namespace SpatialDemand.Mod
             CommuteValueShare = 0.5f;
             ViaSurvey = false;
             TravelSearch = TravelSearchMode.OnePerPerson;
+            TravelAnyHour = false;
             TradePrices = CapabilityMode.Off;
             TradeDepthPercent = 30;
             TradeHalfVolume = 20000;
@@ -247,6 +250,8 @@ namespace SpatialDemand.Mod
                 [Desc(nameof(Settings.TravelSearch))] = "One search a person reaches all the workplaces they compare at once; one search a trip asks for each home and workplace pair on its own (slower, kept to compare).",
                 [s.GetEnumValueLocaleID(TravelSearchMode.OnePerPerson)] = "One search a person",
                 [s.GetEnumValueLocaleID(TravelSearchMode.OnePerTrip)] = "One search a trip",
+                [Label(nameof(Settings.TravelAnyHour))] = "Search commute times at any hour (for testing)",
+                [Desc(nameof(Settings.TravelAnyHour))] = "Normally commute times are searched only in the morning rush, so that all are timed on the same traffic. This sends searches at any hour instead, for testing.",
                 [Label(nameof(Settings.ViaSurvey))] = "Measure how well via points would give commute times",
                 [Desc(nameof(Settings.ViaSurvey))] = "A measurement only. Once after each load it compares commute times through a few chosen streets with direct route searches and writes the result to the mod's log.",
                 [Label(nameof(Settings.CommuteValueShare))] = "Commute time, as a share of hourly pay",
