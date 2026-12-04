@@ -365,12 +365,13 @@ namespace SpatialDemand.Mod
                     ? Payout(worker.m_Workplace, em.GetBuffer<Employee>(worker.m_Workplace, true).Length) : 0;
                 double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
-                // By the route search as every other job is, so that the comparison is like
-                // for like; the commute the game last measured is used only where the
-                // search finds no route.
+                // By the same route search as every other job, never the commute the game
+                // measured, so that the comparison is like for like. Where the search finds
+                // no route to the job a person has, they are left as they are.
                 var workBuilding = em.HasComponent<PropertyRenter>(worker.m_Workplace) ? em.GetComponentData<PropertyRenter>(worker.m_Workplace).m_Property : worker.m_Workplace;
                 if (!travel.TryGet(homeBuilding, workBuilding, car, out float trip, out bool noRouteNow)) waiting = true;
-                double commute = noRouteNow ? worker.m_LastCommuteTime : trip;
+                else if (noRouteNow) return null;
+                double commute = trip;
                 current.CommuteUnits = (float)commute;
                 current.Money = new JobOption
                 {
