@@ -213,7 +213,8 @@ namespace SpatialDemand.Mod
         // Premises a company could take now, counted after waiting only for the jobs
         // that write tenant lists, which is far less than all of them. Premises still
         // being built are not counted: nobody can be placed in them yet. With a
-        // sector given, only premises a company of that sector could use.
+        // sector given, only premises of that sector's kind, told by what kind of
+        // property the building is; reading its details would wait for more jobs.
         public int FreePremisesNow(bool? commercial = null)
         {
             var em = EntityManager;
@@ -223,13 +224,9 @@ namespace SpatialDemand.Mod
             foreach (var b in entities)
             {
                 if (em.HasComponent<UnderConstruction>(b)) continue;
-                if (commercial.HasValue)
-                {
-                    var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
-                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
-                    var property = em.GetComponentData<BuildingPropertyData>(prefab);
-                    if ((commercial.Value ? property.m_AllowedSold : property.m_AllowedManufactured) == Resource.NoResource) continue;
-                }
+                if (commercial.HasValue &&
+                    !(commercial.Value ? em.HasComponent<CommercialProperty>(b)
+                                       : em.HasComponent<IndustrialProperty>(b) || em.HasComponent<OfficeProperty>(b))) continue;
                 bool taken = false;
                 foreach (var r in em.GetBuffer<Renter>(b, true))
                     if (em.HasComponent<CompanyData>(r.m_Renter)) { taken = true; break; }

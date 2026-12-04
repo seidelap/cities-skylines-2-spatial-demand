@@ -156,8 +156,14 @@ namespace SpatialDemand.Mod
             // questions wait for far fewer jobs than a pass does.
             long checkStarted = Timing.Start();
             ulong looking = market.SeekersKey(commercial, out int lookingCount);
-            bool nothing = !market.HoldsAny(commercial) && (lookingCount == 0 || market.FreePremisesNow(commercial) == 0);
-            Timing.Stop(Timing.Placing + "asking whether anything is free or looking", checkStarted);
+            Timing.Stop(Timing.Placing + "asking who is looking", checkStarted);
+            bool nothing = !market.HoldsAny(commercial) && lookingCount == 0;
+            if (!nothing && !market.HoldsAny(commercial))
+            {
+                checkStarted = Timing.Start();
+                nothing = market.FreePremisesNow(commercial) == 0;
+                Timing.Stop(Timing.Placing + "asking what is free", checkStarted);
+            }
             if (nothing) { Summary(); return; }
             uint frame = simulation.frameIndex;
             // A pass has to wait for the game's jobs before it reads anything, which in
