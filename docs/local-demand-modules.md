@@ -479,8 +479,13 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
     more than in proportion: an hour each way costs twice its time, five hours six
     times.
   - Every commute, the current job's included, comes from the game's own route
-    search, so that they compare like for like. Answers are kept for two game days
-    per pair of home and workplace streets; a person waits until theirs are in.
+    search, so that they compare like for like. The search slows each road by its
+    traffic at the hour it runs, so searches are sent only in the two game hours
+    before the day shift starts, and ask for stable results (without the random
+    cost the game otherwise puts on roads). Answers are kept per pair of home and
+    workplace streets until the next morning; a person waits until theirs are in.
+  - A separate measurement, off by default, checks whether times through a few much
+    used streets ("via points") would be close enough to direct searches.
   - It acts in two places: the answers of the game's own job search, just before the
     game hires on them, and a sweep that looks at a person in work every three game
     days and at one out of work every day, at most 300 judged every 1,024 frames.
