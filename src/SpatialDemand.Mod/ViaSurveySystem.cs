@@ -26,7 +26,9 @@ namespace SpatialDemand.Mod
     // at the same time. It also takes a few streets at the city's edge as landmarks and
     // measures how close the lower bound they give comes to the direct search; and, for
     // some homes, how many of 30 workplaces would need an exact search to be sure of the
-    // best, with via points bounding from above and landmarks from below. It writes the
+    // best, with via points bounding from above and landmarks from below; the via points
+    // are tried as landmarks too, which needs the trips to and from them in the other
+    // direction as well. It writes the
     // result to the log and changes nothing.
     public partial class ViaSurveySystem : GameSystemBase, IDefaultSerializable
     {
@@ -48,6 +50,9 @@ namespace SpatialDemand.Mod
             public HashSet<Entity> Streets = new HashSet<Entity>();
             // Cost and time for each via, to it and from it; NaN where no route.
             public float2[] To = Array.Empty<float2>(), From = Array.Empty<float2>();
+            // Cost from each via to the home, and from work to each via: for the via
+            // points used as landmarks.
+            public double[] ViaToHome = Array.Empty<double>(), WorkToVia = Array.Empty<double>();
             // Cost from each landmark to the home and to work, and from each to the landmark.
             public double[] LandmarkToHome = Array.Empty<double>(), HomeToLandmark = Array.Empty<double>(),
                             LandmarkToWork = Array.Empty<double>(), WorkToLandmark = Array.Empty<double>();
@@ -57,7 +62,7 @@ namespace SpatialDemand.Mod
 
         private enum Kind { Direct, Via, Landmark, Pair }
 
-        // Via: leg 0 to the via, 1 from it. Landmark: leg 0 landmark to home, 1 home to
+        // Via: leg 0 home to the via, 1 via to work, 2 via to home, 3 work to via. Landmark: leg 0 landmark to home, 1 home to
         // landmark, 2 landmark to work, 3 work to landmark. Pair: from this home to the
         // workplace of the test trip numbered Index.
         private struct Ask { public Trip Trip; public Kind Kind; public int Index, Leg; public uint Frame; }
@@ -219,8 +224,14 @@ namespace SpatialDemand.Mod
                 switch (ask.Kind)
                 {
                     case Kind.Via:
-                        if (ask.Leg == 0) { to = vias[ask.Index]; toStreet = true; }
-                        else { from = vias[ask.Index]; fromStreet = true; }
+                        var via = vias[ask.Index];
+                        switch (ask.Leg)
+                        {
+                            case 0: to = via; toStreet = true; break;
+                            case 1: from = via; fromStreet = true; break;
+                            case 2: from = via; fromStreet = true; to = trip.Home; break;
+                            default: from = trip.Work; to = via; toStreet = true; break;
+                        }
                         break;
                     case Kind.Landmark:
                         var mark = landmarks[ask.Index];
@@ -261,8 +272,10 @@ namespace SpatialDemand.Mod
                 var ask = kv.Value;
                 var trip = ask.Trip;
                 double cost = route ? info.m_TotalCost : double.NaN;
-                if (ask.Kind == Kind.Via)
+                if (ask.Kind == Kind.Via && ask.Leg < 2)
                     (ask.Leg == 0 ? trip.To : trip.From)[ask.Index] = route ? new float2(info.m_TotalCost, info.m_Duration) : new float2(float.NaN, float.NaN);
+                else if (ask.Kind == Kind.Via)
+                    (ask.Leg == 2 ? trip.ViaToHome : trip.WorkToVia)[ask.Index] = cost;
                 else if (ask.Kind == Kind.Landmark)
                     (ask.Leg == 0 ? trip.LandmarkToHome : ask.Leg == 1 ? trip.HomeToLandmark : ask.Leg == 2 ? trip.LandmarkToWork : trip.WorkToLandmark)[ask.Index] = cost;
                 else if (ask.Kind == Kind.Pair)
@@ -314,6 +327,8 @@ namespace SpatialDemand.Mod
             {
                 t.To = Enumerable.Repeat(new float2(float.NaN, float.NaN), tried).ToArray();
                 t.From = (float2[])t.To.Clone();
+                t.ViaToHome = Enumerable.Repeat(double.NaN, tried).ToArray();
+                t.WorkToVia = (double[])t.ViaToHome.Clone();
                 t.LandmarkToHome = Enumerable.Repeat(double.NaN, landmarks.Count).ToArray();
                 t.HomeToLandmark = (double[])t.LandmarkToHome.Clone();
                 t.LandmarkToWork = (double[])t.LandmarkToHome.Clone();
@@ -324,6 +339,8 @@ namespace SpatialDemand.Mod
                 {
                     inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Via, Index = v, Leg = 0 });
                     inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Via, Index = v, Leg = 1 });
+                    inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Via, Index = v, Leg = 2 });
+                    inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Via, Index = v, Leg = 3 });
                 }
                 for (int l = 0; l < landmarks.Count; l++)
                     for (int leg = 0; leg < 4; leg++)
@@ -386,18 +403,31 @@ namespace SpatialDemand.Mod
             return best;
         }
 
-        private double Lower(Trip a, Trip b) =>
-            ViaChoice.LowerBound(a.LandmarkToHome, b.LandmarkToWork, a.HomeToLandmark, b.WorkToLandmark);
+        private enum Marks { Edge, Vias, Both }
+
+        private double Lower(Trip a, Trip b, Marks marks = Marks.Edge)
+        {
+            double edge = marks == Marks.Vias ? 0 : ViaChoice.LowerBound(a.LandmarkToHome, b.LandmarkToWork, a.HomeToLandmark, b.WorkToLandmark);
+            if (marks == Marks.Edge) return edge;
+            int n = Math.Min(a.To.Length, b.From.Length);
+            var viaToWork = b.From.Take(n).Select(f => (double)f.x).ToList();
+            var homeToVia = a.To.Take(n).Select(f => (double)f.x).ToList();
+            double via = ViaChoice.LowerBound(a.ViaToHome.Take(n).ToList(), viaToWork, homeToVia, b.WorkToVia.Take(n).ToList());
+            return Math.Max(edge, via);
+        }
 
         private void ReportBounds()
         {
             var drove = testing.Where(t => t.Drove && t.Direct.m_TotalCost > 0).ToList();
-            var ratio = drove.Select(t => Lower(t, t) / t.Direct.m_TotalCost).ToList();
+            foreach (var (marksName, marks) in new[] { ($"{landmarks.Count} landmarks at the city's edge", Marks.Edge), ($"{Math.Min(TriedVias, vias.Count)} via points as landmarks", Marks.Vias), ("both", Marks.Both) })
+            {
+            var ratio = drove.Select(t => Lower(t, t, marks) / t.Direct.m_TotalCost).ToList();
             if (ratio.Count > 0)
-                Mod.Log.Info($"via-survey: {landmarks.Count} landmarks at the city's edge; lower bound / direct cost over {ratio.Count} trips: " +
+                Mod.Log.Info($"via-survey: {marksName}; lower bound / direct cost over {ratio.Count} trips: " +
                              $"10th {ViaChoice.Percentile(ratio, 0.1):F2}, median {ViaChoice.Percentile(ratio, 0.5):F2}, 90th {ViaChoice.Percentile(ratio, 0.9):F2}; " +
                              $"at least 0.8 {ratio.Count(r => r >= 0.8) / (double)ratio.Count:P0}, at least 0.5 {ratio.Count(r => r >= 0.5) / (double)ratio.Count:P0}; " +
                              $"above the direct cost by more than 2% (the bound failing) {ratio.Count(r => r > 1.02) / (double)ratio.Count:P0}");
+            }
             var under = drove.Select(t => Upper(t, t, TriedVias) / t.Direct.m_TotalCost).Where(r => !double.IsInfinity(r)).ToList();
             if (under.Count > 0)
                 Mod.Log.Info($"via-survey: cost by {Math.Min(TriedVias, vias.Count)} via points below the direct cost by more than 2% (the direct search not the cheapest) {under.Count(r => r < 0.98) / (double)under.Count:P0} of {under.Count} trips");
@@ -405,7 +435,8 @@ namespace SpatialDemand.Mod
             // The pruning count: for each home, the least cost among its candidates.
             double typical = ViaChoice.Percentile(drove.Select(t => (double)t.Direct.m_TotalCost), 0.5);
             foreach (var (name, pay) in new[] { ("commute only", false), ("with pay differences up to a typical commute", true) })
-                foreach (var (rule, tolerance, nearest) in new[] { ("exact", 0.0, false), ("within 5%", 0.05, false), ("exact, 5 nearest always searched", 0.0, true) })
+                foreach (var (rule, tolerance, nearest, marks) in new[] { ("exact, edge landmarks", 0.0, false, Marks.Edge), ("exact, both kinds of landmark", 0.0, false, Marks.Both),
+                                                                           ("within 5%, both kinds of landmark", 0.05, false, Marks.Both), ("exact, edge landmarks, 5 nearest always searched", 0.0, true, Marks.Edge) })
                 {
                     var searched = new List<double>();
                     int right = 0, homes = 0, possible = 0;
@@ -425,7 +456,7 @@ namespace SpatialDemand.Mod
                             double offset = pay ? typical * ((uint)testing[j].Work.GetHashCode() * 2654435761u % 1000) / 1000.0 : 0;
                             exact.Add(e + offset);
                             // Not clipped at the exact figure: a failing bound must show as a wrong answer.
-                            low.Add(Lower(a, testing[j]) + offset);
+                            low.Add(Lower(a, testing[j], marks) + offset);
                             high.Add(Upper(a, testing[j], TriedVias) + offset);
                         }
                         if (exact.Count < 2) continue;
