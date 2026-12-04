@@ -683,8 +683,9 @@ bars respected, local wages and both diagnostics off.
 - **Business sites placed 20 companies in 17 minutes, all settled,** and turned 97
   away. None was being kept waiting at the end: with no premises free a company has
   no quote and is left to the game.
-- **Not exercised in this city:** construction (the game proposed no building in 17
-  minutes) and company entry (at most one free premises).
+- **Not exercised in this city:** construction and company entry. The city has no
+  vacant zoned lot: the game proposed no building in over an hour, with the citywide
+  demand bars respected and, later, ignored. At most one premises was free at a time.
 - **Two more builds in the same session cut the waiting.** A pass is skipped while
   nothing has changed since one that placed nobody, and before any wait where no
   premises are free; the seeker recorder reads one update in four where the wait is
@@ -705,6 +706,13 @@ bars respected, local wages and both diagnostics off.
   from the load list. Read back: 24,886 home seekers, 756 shops' measurements, 4,125
   streets' records, 32 products' price drift. Market land value carried on from its
   records with no first-sight line.
+- **The check after the reload** ran as before it: 33,178 seekers recorded by then,
+  each one looked at standing for 111; bids on 7 of 590 full home streets; 7 streets
+  up and 93 down; 422 ms.
+- **At normal speed the mod's work took 1.0% of the time,** over three stretches of
+  16,384 frames at about 35 frames a second. The 4 to 6% above was at the fastest
+  speed, about 80 frames a second: the waits for the game's jobs are longer when
+  more simulation frames share a rendered one.
 - **Two things about the game found on the way.** Started with
   `--continuelastsave`, as the launcher's Resume does, the game stops at the main
   menu when the last save is this one. And a setting changed in the options screen

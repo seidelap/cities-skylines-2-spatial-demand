@@ -18,7 +18,7 @@ prices, with a demand display and a map view. Local wages is experimental. Every
 is Off by default. What each version did in the game is in the
 [in-game checks](docs/in-game-checks.md). 0.16 is the first version run on a large
 city (the game's benchmark city), for a quarter of an hour at a time; the mod's own
-work took 4 to 6% of the time there. Long runs are still to do.
+work took 1% of the time there at normal speed and 4 to 6% at the fastest. Long runs are still to do.
 
 ## The rule every capability follows
 
