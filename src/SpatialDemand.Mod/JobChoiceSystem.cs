@@ -75,6 +75,7 @@ namespace SpatialDemand.Mod
         private List<Vacancy> vacancies = new List<Vacancy>();
         private long looked, moved, quit, wouldMove, wouldQuit, stayed, searchJudged, searchChanged;
         private uint lastSummary;
+        private int examples;
 
         protected override string CapabilityName => "job-choice";
         protected override CapabilityMode RequestedMode => Mod.Settings?.JobChoice ?? CapabilityMode.Off;
@@ -133,6 +134,7 @@ namespace SpatialDemand.Mod
             if (unchecked(frame - lastSummary) >= 16384)
             {
                 lastSummary = frame;
+                examples = 0;
                 Mod.Log.Info($"job-choice status mode={Mode}: looked at {looked} people; moved {moved}, quit {quit}; would have moved {wouldMove}, would have quit {wouldQuit}; stayed {stayed}; " +
                              $"the game's job search answers judged {searchJudged}, changed {searchChanged}; {vacancies.Count} workplaces with jobs open; commute {unitsPerMetre:F4} game units a metre");
             }
@@ -361,6 +363,17 @@ namespace SpatialDemand.Mod
             judged = true;
             looked++;
             var pick = options[chosen];
+            if (!pick.Current && examples < 4)
+            {
+                examples++;
+                var was = options[currentIndex];
+                string Describe(Option o) => o.Job == null ? $"not working (pay {o.Money.NetPay:F0})"
+                    : $"{(o.Current ? "its job" : "job")} at {GameReads.Id(o.Job?.Workplace ?? Entity.Null)} level {o.Level} (pay {o.Money.NetPay:F0}, commute {o.Money.CommuteHours:F2} h one way, costing {JobChoice.CommuteCost(o.Money, share):F0})";
+                string WasText() => was.Job == null && !working ? $"not working (pay {was.Money.NetPay:F0})"
+                    : $"its job at {GameReads.Id(worker.m_Workplace)} level {worker.m_Level} (pay {was.Money.NetPay:F0}, commute {was.Money.CommuteHours:F2} h one way, costing {JobChoice.CommuteCost(was.Money, share):F0})";
+                Mod.Log.Info($"job-choice example: citizen={GameReads.Id(citizen)} education {education}, household of {members.Length}, other income {other:F0}, home cost {homeCost:F0}: " +
+                             $"{WasText()} scores {was.Score:F2}; best {Describe(pick)} scores {pick.Score:F2}; {options.Count} options");
+            }
             if (game.HasValue) return pick;
             if (pick.Current) { stayed++; return pick; }
             if (pick.Job == null)
