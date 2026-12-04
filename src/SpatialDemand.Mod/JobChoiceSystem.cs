@@ -40,20 +40,28 @@ namespace SpatialDemand.Mod
     // Two places: the game's own job search, whose answer is judged just before the
     // game acts on it (and changed to the best choice), and a sweep that looks at a
     // few hundred people at a time, in work or not, so that people in work move too.
+    // A person in work is looked at again only a game year after the last time; one out
+    // of work every time. Changing jobs takes the same reluctance as moving home. Not
+    // working brings the unemployment benefit only for the days a person has left of
+    // it, averaged over that year.
+    //
     // Observe logs what people would do. Apply moves them. Release has nothing to hand
     // back. Each company's cash, averaged over about a day, is what its payout is
-    // judged by; that average is saved with the city.
+    // judged by, and when each person in work was last looked at; both are saved with
+    // the city.
     public partial class JobChoiceSystem : CapabilitySystem, IDefaultSerializable
     {
-        private const int SaveFormat = 1;
+        private const int SaveFormat = 2;
+        private readonly Dictionary<Entity, uint> lastLooked = new Dictionary<Entity, uint>();
+        private long cooling;
         private struct Cash { public double Average; public uint Frame; }
         private readonly Dictionary<Entity, Cash> cash = new Dictionary<Entity, Cash>();
         private EntityQuery payers;
         private uint lastCashFrame = uint.MaxValue;
         private const int PeoplePerSweep = 300;
         private const int NearestJobs = 24;
-        // Wellbeing points a change has to gain.
-        private const double Reluctance = 1;
+        // Wellbeing points a change has to gain: the same reluctance as moving home.
+        private static readonly double Reluctance = JobChoice.SwitchPenalty(new HomeValuation());
 
         private sealed class Vacancy
         {
@@ -135,21 +143,34 @@ namespace SpatialDemand.Mod
             writer.Write(SaveFormat);
             writer.Write(live.Count);
             foreach (var kv in live) { writer.Write(kv.Key); writer.Write(kv.Value.Average); writer.Write(kv.Value.Frame); }
+            var looked = lastLooked.Where(kv => em.Exists(kv.Key)).ToList();
+            writer.Write(looked.Count);
+            foreach (var kv in looked) { writer.Write(kv.Key); writer.Write(kv.Value); }
         }
 
         public void Deserialize<TReader>(TReader reader) where TReader : IReader
         {
-            cash.Clear();
+            cash.Clear(); lastLooked.Clear();
             reader.Read(out int format);
-            if (!KnownFormat(CapabilityName, format, SaveFormat)) return;
+            // Format 1 had the companies' cash only.
+            if (format != 1 && !KnownFormat(CapabilityName, format, SaveFormat)) return;
             reader.Read(out int count);
             for (int i = 0; i < count; i++)
             {
                 reader.Read(out Entity company); reader.Read(out double average); reader.Read(out uint frame);
                 if (company != Entity.Null) cash[company] = new Cash { Average = average, Frame = frame };
             }
-            if (RequestedMode == CapabilityMode.Off) { cash.Clear(); return; }
-            Mod.Log.Info($"job-choice read {cash.Count} companies' average cash from the save (format {format})");
+            if (format >= 2)
+            {
+                reader.Read(out int people);
+                for (int i = 0; i < people; i++)
+                {
+                    reader.Read(out Entity citizen); reader.Read(out uint frame);
+                    if (citizen != Entity.Null) lastLooked[citizen] = frame;
+                }
+            }
+            if (RequestedMode == CapabilityMode.Off) { cash.Clear(); lastLooked.Clear(); return; }
+            Mod.Log.Info($"job-choice read {cash.Count} companies' average cash and {lastLooked.Count} people's last look from the save (format {format})");
         }
 
         // Each company's cash into its average, at most every 256 frames.
@@ -179,7 +200,7 @@ namespace SpatialDemand.Mod
             return c.Average / 8.0 / Math.Max(1, staffAfter);
         }
 
-        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; deferred.Clear(); cash.Clear(); lastCashFrame = uint.MaxValue; }
+        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; deferred.Clear(); cash.Clear(); lastLooked.Clear(); lastCashFrame = uint.MaxValue; }
         protected override void SwitchedOff() => ForgetCity();
         public override void Release() { }
         public override void Maintain() { }
@@ -212,9 +233,11 @@ namespace SpatialDemand.Mod
             {
                 lastSummary = frame;
                 examples = 0;
+                foreach (var gone in lastLooked.Keys.Where(c => !em.Exists(c) || !em.HasComponent<Worker>(c)).ToList()) lastLooked.Remove(gone);
                 Mod.Log.Info($"job-choice status mode={Mode}: looked at {looked} people; moved {moved}, quit {quit}; would have moved {wouldMove}, would have quit {wouldQuit}; stayed {stayed}; " +
                              $"the game's job search answers judged {searchJudged}, changed {searchChanged}, left as given for want of a travel time {searchLeft}; " +
-                             $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times, {deferred.Count} waiting now");
+                             $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times, {deferred.Count} waiting now; " +
+                             $"left alone as looked at within the year {cooling} times, {lastLooked.Count} people remembered");
             }
         }
 
@@ -340,8 +363,16 @@ namespace SpatialDemand.Mod
             var worker = working ? em.GetComponentData<Worker>(citizen) : default;
             // A job outside the city is left to the game.
             if (working && (worker.m_Workplace == Entity.Null || !em.Exists(worker.m_Workplace) || em.HasComponent<Game.Objects.OutsideConnection>(worker.m_Workplace))) return null;
-            bool benefit = data.m_UnemploymentCounter < economy.m_UnemploymentAllowanceMaxDays * PayWageSystem.kUpdatesPerDay;
-            double notWorkingPay = benefit ? economy.m_UnemploymentBenefit : 0;
+            // A person in work has looked at jobs within the year: left as they are.
+            uint now = simulation.frameIndex;
+            if (working && lastLooked.TryGetValue(citizen, out uint last) && unchecked(now - last) < JobChoice.CooldownDays * GameReads.FramesPerDay)
+            {
+                cooling++;
+                return null;
+            }
+            // The benefit for the days left of it; someone in work would start afresh.
+            double daysLeft = economy.m_UnemploymentAllowanceMaxDays - (working ? 0 : data.m_UnemploymentCounter / (double)PayWageSystem.kUpdatesPerDay);
+            double notWorkingPay = JobChoice.AverageBenefit(economy.m_UnemploymentBenefit, daysLeft, JobChoice.CooldownDays);
             bool currentCityService = working && !em.HasComponent<CompanyData>(worker.m_Workplace);
             double ownNow = working ? NetWage(worker.m_Level, currentCityService, economy, rates) : notWorkingPay;
             double other = income - ownNow;
@@ -430,6 +461,7 @@ namespace SpatialDemand.Mod
             int chosen = JobChoice.Choose(scores, currentIndex, Reluctance);
             judged = true;
             looked++;
+            if (working) lastLooked[citizen] = now;
             var pick = options[chosen];
             if (!pick.Current && examples < 4)
             {

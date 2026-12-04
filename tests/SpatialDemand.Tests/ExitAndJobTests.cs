@@ -68,6 +68,14 @@ internal static class ExitAndJobTests
             Near(800, JobChoice.Smooth(double.NaN, 800, 0, true));
             Near(100 * Math.Exp(-1), JobChoice.Smooth(100, 0, 1, false));
         });
+        test("the benefit counts only for the days left of it", () =>
+        {
+            Near(800, JobChoice.AverageBenefit(800, 20, 12));
+            Near(200, JobChoice.AverageBenefit(800, 3, 12));
+            Near(0, JobChoice.AverageBenefit(800, -1, 12));
+        });
+        test("changing jobs takes the same reluctance as moving home", () =>
+            Near(2, JobChoice.SwitchPenalty(new HomeValuation())));
         test("choose the best, but stay unless it beats the current by the reluctance", () =>
         {
             Assert.Equal(2, JobChoice.Choose(new[] { 5.0, 6.0, 9.0 }, 0, 1));

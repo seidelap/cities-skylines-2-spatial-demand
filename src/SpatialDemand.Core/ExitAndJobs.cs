@@ -95,6 +95,20 @@ namespace SpatialDemand.Core
             return average * keep + value * (1 - keep);
         }
 
+        // A person in work looks at jobs again only after this many game days: a year,
+        // as a game day stands for a month. Someone out of work looks every time.
+        public const double CooldownDays = 12;
+
+        // Changing jobs takes the same reluctance as moving home: the home market's stay
+        // bonus is 20 points of the home score, which the game weights ten to a point of
+        // wellbeing, so two points of wellbeing.
+        public static double SwitchPenalty(HomeValuation valuation) => valuation.StayBonus / Math.Max(1e-9, valuation.Weight);
+
+        // The unemployment benefit a day, averaged over the period a choice is made for:
+        // it is paid only for the days a person has left of it.
+        public static double AverageBenefit(double benefitPerDay, double daysLeft, double horizonDays) =>
+            horizonDays <= 0 ? benefitPerDay : benefitPerDay * Math.Min(Math.Max(0, daysLeft), horizonDays) / horizonDays;
+
         // Where the game's wellbeing curve has flattened, more spare money still counts
         // a little, so that options are not tied; well under the reluctance to change.
         public const double SpareTieBreak = 1e-5;
