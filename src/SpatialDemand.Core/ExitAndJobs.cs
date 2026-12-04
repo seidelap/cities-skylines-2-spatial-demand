@@ -100,6 +100,18 @@ namespace SpatialDemand.Core
         // looks every day.
         public const double CheckDays = 3, CheckDaysNotWorking = 1, CooldownDays = 12;
 
+        // Commutes are timed on the morning's traffic: the search slows each road by the
+        // traffic at the hour it runs, so every trip is searched in the same hours, the
+        // two game hours before the day shift starts. Times of day run from 0 to 1.
+        public const double RushHours = 2;
+
+        public static bool RushHour(double timeOfDay, double workDayStart)
+        {
+            double before = workDayStart - timeOfDay;
+            before -= Math.Floor(before);
+            return before <= RushHours / 24;
+        }
+
         // Whether fewer than this many game days have passed, across a frame counter wrap.
         public static bool Within(uint now, uint since, double days, uint framesPerDay) =>
             unchecked(now - since) < days * framesPerDay;

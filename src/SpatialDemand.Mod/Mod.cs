@@ -47,6 +47,7 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAt<CompanyEntrySystem>(SystemUpdatePhase.GameSimulation);
             // Shared service: travel times by the game's own route search.
             updateSystem.UpdateAt<TravelTimeService>(SystemUpdatePhase.GameSimulation);
+            updateSystem.UpdateAt<ViaSurveySystem>(SystemUpdatePhase.GameSimulation);
             // Capability: business move-out by fit.
             updateSystem.UpdateAt<CompanyExitSystem>(SystemUpdatePhase.GameSimulation);
             // Capability: job choice by pay and commute; its gate just before the game's job search acts.

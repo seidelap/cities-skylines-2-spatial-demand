@@ -20,10 +20,15 @@ namespace SpatialDemand.Mod
     // the game would give a resident for that trip, in the units the game keeps a
     // worker's last commute in.
     //
+    // The game slows each road by its traffic at the hour a search runs, so searches
+    // are sent only in the morning rush: every time is a rush hour time and they compare
+    // like for like. The search is asked for stable results, without the random cost
+    // the game otherwise puts on each road to vary routes.
+    //
     // The game answers some frames later, so answers are kept: one for each pair of
     // streets (the street the home is on, the street the workplace is on) with and
-    // without a car, for two game days, after which it is asked again while the old
-    // answer goes on being used. A caller that asks for a pair not yet known is told
+    // without a car, until the next morning's rush, when it is asked again while the
+    // old answer goes on being used. A caller that asks for a pair not yet known is told
     // so, and the pair is put in line. Nothing here changes the city: a request is a
     // small entity of the mod's own that carries the game's answer. A few hundred of
     // them are made once and used again and again, since making or removing an entity
@@ -32,8 +37,13 @@ namespace SpatialDemand.Mod
     public partial class TravelTimeService : GameSystemBase, IDefaultSerializable
     {
         private const int SaveFormat = 1;
-        private const int MaxWaiting = 256, MaxAskedPerUpdate = 64, MaxInLine = 20000;
-        private const uint KeepFrames = 2 * GameReads.FramesPerDay, GiveUpFrames = 4096;
+        // The line holds a day's asking until the next rush.
+        private const int MaxWaiting = 256, MaxAskedPerUpdate = 64, MaxInLine = 100000;
+        // An answer older than half a day is from an earlier rush; one not asked for in
+        // four days is dropped.
+        private const uint RefreshFrames = GameReads.FramesPerDay / 2, DropFrames = 4 * GameReads.FramesPerDay, GiveUpFrames = 4096;
+        private TimeSystem time = null!;
+        private EntityQuery economyQuery;
 
         private struct Key : IEquatable<Key>
         {
@@ -73,7 +83,13 @@ namespace SpatialDemand.Mod
             base.OnCreate();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             setup = World.GetOrCreateSystemManaged<PathfindSetupSystem>();
+            time = World.GetOrCreateSystemManaged<TimeSystem>();
+            economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
         }
+
+        // Whether it is the morning rush, when searches are sent.
+        public bool Rush => !economyQuery.IsEmptyIgnoreFilter &&
+            SpatialDemand.Core.JobChoice.RushHour(time.normalizedTime, economyQuery.GetSingleton<EconomyParameterData>().m_WorkDayStart);
 
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
         {
@@ -127,7 +143,7 @@ namespace SpatialDemand.Mod
             if (known.TryGetValue(key, out var answer))
             {
                 units = answer.Units; noRoute = answer.None;
-                if (unchecked(frame - answer.Frame) >= KeepFrames) Line(key, fromBuilding, toBuilding);
+                if (unchecked(frame - answer.Frame) >= RefreshFrames) Line(key, fromBuilding, toBuilding);
                 return true;
             }
             Line(key, fromBuilding, toBuilding);
@@ -201,7 +217,7 @@ namespace SpatialDemand.Mod
                 }
                 made = true;
             }
-            if (inLine.Count > 0 && spare.Count > 0)
+            if (inLine.Count > 0 && spare.Count > 0 && Rush)
             {
                 var queue = setup.GetQueue(this, 64);
                 int now = 0;
@@ -220,14 +236,17 @@ namespace SpatialDemand.Mod
             if (unchecked(frame - lastSummary) >= 16384)
             {
                 lastSummary = frame;
-                Mod.Log.Info($"travel times: {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
+                foreach (var old in known.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) known.Remove(old);
+                Mod.Log.Info($"travel times (time of day {time.normalizedTime * 24:F1} h{(Rush ? ", rush" : "")}): {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
                              $"an answer took {(answered > 0 ? waitFrames / (double)answered : 0):F0} frames on average; {waiting.Count} waiting, {inLine.Count} in line");
             }
         }
 
         // A commuter's trip, as the game's home search asks for one: on foot and by
         // public transport, and by car with parking where the household has one.
-        private static SetupQueueItem Item(Entity owner, Entity from, Entity to, bool car)
+        // An end that is a street is a place the car is driving through, not parked at.
+        internal static SetupQueueItem Item(Entity owner, Entity from, Entity to, bool car,
+            bool wantRoute = false, bool fromStreet = false, bool toStreet = false)
         {
             var parameters = new PathfindParameters
             {
@@ -235,7 +254,7 @@ namespace SpatialDemand.Mod
                 m_WalkSpeed = 1.6666667f,
                 m_Weights = new PathfindWeights(1f, 1f, 1f, 1f),
                 m_Methods = PathMethod.Pedestrian | PathMethod.PublicTransportDay,
-                m_PathfindFlags = PathfindFlags.Simplified | PathfindFlags.IgnorePath,
+                m_PathfindFlags = PathfindFlags.Stable | PathfindFlags.Simplified | (wantRoute ? 0 : PathfindFlags.IgnorePath),
             };
             var origin = new SetupQueueTarget { m_Type = SetupTargetType.CurrentLocation, m_Methods = PathMethod.Pedestrian, m_Entity = from };
             var destination = new SetupQueueTarget { m_Type = SetupTargetType.CurrentLocation, m_Methods = PathMethod.Pedestrian, m_Entity = to };
@@ -249,6 +268,8 @@ namespace SpatialDemand.Mod
                 destination.m_Methods |= PathMethod.Road | PathMethod.MediumRoad;
                 destination.m_RoadTypes |= Game.Net.RoadTypes.Car;
             }
+            if (fromStreet) origin.m_Methods = PathMethod.Road | PathMethod.MediumRoad;
+            if (toStreet) destination.m_Methods = PathMethod.Road | PathMethod.MediumRoad;
             return new SetupQueueItem(owner, parameters, origin, destination);
         }
     }

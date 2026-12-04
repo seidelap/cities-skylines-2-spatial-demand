@@ -77,6 +77,31 @@ internal static class ExitAndJobTests
             Assert.True(!JobChoice.Within(12 * day, 0, JobChoice.CooldownDays, day));
             Assert.True(JobChoice.Within(100, uint.MaxValue - 100, 1, day));
         });
+        test("rush hour is the two hours before the day shift starts", () =>
+        {
+            double start = 9.0 / 24;
+            Assert.True(JobChoice.RushHour(8.0 / 24, start));
+            Assert.True(JobChoice.RushHour(start, start));
+            Assert.True(!JobChoice.RushHour(6.5 / 24, start));
+            Assert.True(!JobChoice.RushHour(9.5 / 24, start));
+            // A start just after midnight: the window runs back into the evening before.
+            Assert.True(JobChoice.RushHour(23.5 / 24, 1.0 / 24));
+        });
+        test("via points are chosen by the routes they add, and coverage counted", () =>
+        {
+            var routes = new System.Collections.Generic.List<System.Collections.Generic.ICollection<int>>
+            {
+                new[] { 1, 2 }, new[] { 2, 3 }, new[] { 2 }, new[] { 4 }, new[] { 4, 1 }, new int[0],
+            };
+            var chosen = ViaChoice.Cover(routes, 8);
+            Assert.Equal(2, chosen.Count);
+            Assert.Equal(2, chosen[0]);
+            Assert.Equal(4, chosen[1]);
+            Near(0.5, ViaChoice.Covered(routes, chosen, 1));
+            Near(5.0 / 6, ViaChoice.Covered(routes, chosen, 2));
+            Near(2, ViaChoice.Percentile(new[] { 3.0, 1, 2 }, 0.5));
+            Near(3, ViaChoice.Percentile(new[] { 3.0, 1, 2 }, 0.9));
+        });
         test("the benefit counts only for the days left of it", () =>
         {
             Near(800, JobChoice.AverageBenefit(800, 20, 12));

@@ -85,6 +85,8 @@ namespace SpatialDemand.Mod
         [SettingsUISection(AdvancedSection, JobsGroup)]
         [SettingsUISlider(min = 0f, max = 2f, step = 0.05f, scalarMultiplier = 1f, unit = Game.UI.Unit.kFloatTwoFractions)]
         public float CommuteValueShare { get; set; }
+        [SettingsUISection(AdvancedSection, JobsGroup)]
+        public bool ViaSurvey { get; set; }
 
         [SettingsUISection(Section, TradeGroup)]
         public CapabilityMode TradePrices { get; set; }
@@ -146,6 +148,7 @@ namespace SpatialDemand.Mod
             CompanyExit = CapabilityMode.Off;
             JobChoice = CapabilityMode.Off;
             CommuteValueShare = 0.5f;
+            ViaSurvey = false;
             TradePrices = CapabilityMode.Off;
             TradeDepthPercent = 30;
             TradeHalfVolume = 20000;
@@ -233,6 +236,8 @@ namespace SpatialDemand.Mod
                 [Desc(nameof(Settings.CompanyExit))] = "In place of the game's fixed limit, a company leaves once its money and stock have stayed below a year of the profit it is expected to make or has made, whichever is more, for a quarter day. That year shrinks by how poor a fit the company is against the best type the city has that could be there; one not expected to make money, not recently making money and with no money left goes. Its premises go on the market. Companies the mod cannot quote keep the game's own limit. Apply switches the game's own rule off.",
                 [Label(nameof(Settings.JobChoice))] = "Job choice by pay and commute",
                 [Desc(nameof(Settings.JobChoice))] = "People compare the jobs open to them nearby, the one they have, and not working, by what the household would have left a day: wage after tax, any local wage premium, their share of the company's payout to its staff, and the time spent commuting counted as money. Applies to the game's own job search and to a sweep of people already in work.",
+                [Label(nameof(Settings.ViaSurvey))] = "Measure how well via points would give commute times",
+                [Desc(nameof(Settings.ViaSurvey))] = "A measurement only. Once after each load it compares commute times through a few chosen streets with direct route searches and writes the result to the mod's log.",
                 [Label(nameof(Settings.CommuteValueShare))] = "Commute time, as a share of hourly pay",
                 [Desc(nameof(Settings.CommuteValueShare))] = "What an hour of commuting costs a worker, as a share of what an hour of the job pays. 0.5 is a common figure in transport studies.",
                 [Label(nameof(Settings.EntryVacantDays))] = "Empty for (game days)",

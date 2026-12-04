@@ -96,8 +96,6 @@ namespace SpatialDemand.Mod
         private EntityQuery people, vacanciesQuery, searches, economyQuery;
         private int cursor;
         private TravelTimeService travel = null!;
-        // People some of whose trips were not known when their turn came.
-        private readonly Queue<Entity> deferred = new Queue<Entity>();
         private long waited, searchLeft;
         private uint vacanciesFrame = uint.MaxValue;
         private List<Vacancy> vacancies = new List<Vacancy>();
@@ -218,7 +216,7 @@ namespace SpatialDemand.Mod
             return c.Average / 8.0 / Math.Max(1, staffAfter);
         }
 
-        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; deferred.Clear(); cash.Clear(); lastLooked.Clear(); changed.Clear(); lastCashFrame = uint.MaxValue; }
+        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; cash.Clear(); lastLooked.Clear(); changed.Clear(); lastCashFrame = uint.MaxValue; }
         protected override void SwitchedOff() => ForgetCity();
         public override void Release() { }
         public override void Maintain() { }
@@ -237,17 +235,17 @@ namespace SpatialDemand.Mod
             ReadVacancies(frame);
             using var all = people.ToEntityArray(Allocator.Temp);
             if (all.Length == 0) return;
-            // First those put off because a trip of theirs was not known, then on round the city.
-            int n = Math.Min(all.Length, Math.Max(PeoplePerSweep, (all.Length + SweepsPerRound - 1) / SweepsPerRound)), again = deferred.Count, judgedNow = 0;
+            // On round the city. A person whose trips are not known yet has asked for them
+            // and is judged on a later round, after the next morning's searches.
+            int n = Math.Min(all.Length, Math.Max(PeoplePerSweep, (all.Length + SweepsPerRound - 1) / SweepsPerRound)), judgedNow = 0;
             for (int i = 0; i < n && judgedNow < PeoplePerSweep; i++)
             {
-                Entity citizen;
-                if (again > 0) { again--; citizen = deferred.Dequeue(); if (!em.Exists(citizen) || !em.HasComponent<HouseholdMember>(citizen)) continue; }
-                else { if (cursor >= all.Length) cursor = 0; citizen = all[cursor++]; }
+                if (cursor >= all.Length) cursor = 0;
+                var citizen = all[cursor++];
                 if (!Due(citizen, frame)) continue;
                 Decide(citizen, null, apply, economy, out bool judged, out bool waiting);
                 if (judged || waiting) judgedNow++;
-                if (waiting) { waited++; if (deferred.Count < 4 * PeoplePerSweep) deferred.Enqueue(citizen); }
+                if (waiting) waited++;
             }
             if (unchecked(frame - lastSummary) >= 16384)
             {
@@ -257,7 +255,7 @@ namespace SpatialDemand.Mod
                 foreach (var old in changed.Where(kv => !em.Exists(kv.Key) || !JobChoice.Within(frame, kv.Value.Frame, JobChoice.CooldownDays, GameReads.FramesPerDay)).Select(kv => kv.Key).ToList()) changed.Remove(old);
                 Mod.Log.Info($"job-choice status mode={Mode}: looked at {looked} people; moved {moved}, quit {quit}; would have moved {wouldMove}, would have quit {wouldQuit}; stayed {stayed}; " +
                              $"the game's job search answers judged {searchJudged}, changed {searchChanged}, left as given for want of a travel time {searchLeft}; " +
-                             $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times, {deferred.Count} waiting now; " +
+                             $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times; " +
                              $"left alone for a change of job within the year {cooling} times, the game's moves refused for it {refused}; {changed.Count} recent changes and {lastLooked.Count} last looks remembered");
             }
         }
