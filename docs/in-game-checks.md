@@ -887,7 +887,18 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
     (at most 4 or 5) and found the best for all 20 homes, for the fastest commute
     and with pay differences alike. The bound failed (above the direct cost by more
     than 2%) for 1% of trips, and the via cost was under the direct cost for 10%:
-    the same unexplained gap as above.
+    the same gap as above.
+  - **Why a via can come out cheaper** (a fourth run, checking the 15 trips whose
+    via cost was more than 2% under the direct search). The direct search again
+    with the game's guess of the way ahead turned off was no cheaper for 14 of the
+    15, so the direct search does find the cheapest route. The car turned back at
+    the via street for 3; for the other 12 it went on the same way but on another
+    lane, and the via was mostly off the direct route. A trip that ends on a street
+    may end on any of its lanes, and one that starts there may start on any, so a
+    split trip changes lane or carriageway, or turns back, for nothing in the
+    middle of a street, which a whole trip cannot do. The saving was about 20 cost
+    units, around 5%, and mostly through one via street. Ending and starting each
+    leg on one chosen lane would close it.
 
 ## For every capability that is added
 
