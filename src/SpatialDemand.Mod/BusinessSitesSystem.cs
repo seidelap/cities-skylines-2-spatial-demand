@@ -152,8 +152,10 @@ namespace SpatialDemand.Mod
             // was quoted for premises and none paid. This is asked first because it
             // waits only for the jobs that write tenant lists; asking which companies
             // are looking waits for every job that touches a search, households' too.
-            if (market.Held.Count == 0 && market.FreePremisesNow() == 0) { Summary(); return; }
-            if (!market.HasSeekers && market.Held.Count == 0) { Summary(); return; }
+            long checkStarted = Timing.Start();
+            bool nothing = (market.Held.Count == 0 && market.FreePremisesNow() == 0) || (!market.HasSeekers && market.Held.Count == 0);
+            Timing.Stop(Timing.Placing + "asking whether anything is free or looking", checkStarted);
+            if (nothing) { Summary(); return; }
             uint frame = simulation.frameIndex;
             // A pass has to wait for the game's jobs before it reads anything, which in
             // a large city takes longer than the pass itself. So after a pass that
@@ -162,15 +164,21 @@ namespace SpatialDemand.Mod
             // 256 frames. A company kept waiting has its search off and is not among
             // those looking; when the game switches it back on, that is a change.
             int sector = commercial ? 1 : 0;
+            checkStarted = Timing.Start();
             int open = market.PremisesOpen;
             ulong looking = market.SeekersKey();
+            Timing.Stop(Timing.Placing + "asking whether anything changed", checkStarted);
             if (idle[sector] && open == lastOpen[sector] && looking == lastLooking[sector] && unchecked(frame - lastFull[sector]) < 256) { Summary(); return; }
             idle[sector] = true; lastOpen[sector] = open; lastLooking[sector] = looking; lastFull[sector] = frame;
+            long partStarted = Timing.Start();
             EntityManager.CompleteAllTrackedJobs();
+            Timing.Stop(Timing.Placing + "waiting for the game's jobs", partStarted);
             var em = EntityManager;
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
             float radius = Mod.Settings?.NearbyRadiusMetres ?? 500;
+            partStarted = Timing.Start();
             var view = market.Build(frame, radius, economy);
+            Timing.Stop(Timing.Placing + "reading premises and companies", partStarted);
             // A company being kept waiting is quoted again every 256 frames rather
             // than at every pass: what it is waiting for, rents that fall, moves once a
             // day. In between it only has to be kept out of the game's search.
@@ -190,6 +198,7 @@ namespace SpatialDemand.Mod
             var margins = new double[seekers.Count, view.Free.Count];
             var quotes = new Dictionary<(int, int), BusinessBook.Explained>();
             var quoted = new bool[seekers.Count];
+            partStarted = Timing.Start();
             for (int c = 0; c < seekers.Count; c++)
                 for (int s = 0; s < view.Free.Count; s++)
                 {
@@ -201,6 +210,7 @@ namespace SpatialDemand.Mod
                     quotes[(c, s)] = q;
                     quoted[c] = true;
                 }
+            Timing.Stop(Timing.Placing + "quotes", partStarted);
             int cap = Math.Max(1, Mod.Settings?.BusinessPlacementsPerPass ?? 4);
             var placements = SiteMatching.Assign(margins, cap);
             if (placements.Count > 0) idle[sector] = false;
