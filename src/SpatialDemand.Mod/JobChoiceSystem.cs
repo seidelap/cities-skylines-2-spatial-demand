@@ -70,7 +70,8 @@ namespace SpatialDemand.Mod
         private HouseholdCosts costs = null!;
         private EntityQuery people, vacanciesQuery, searches, economyQuery;
         private int cursor;
-        private double unitsPerMetre = 0.006;
+        // Unknown until enough people in work have been seen; nobody is judged before.
+        private double unitsPerMetre = double.NaN;
         private uint vacanciesFrame = uint.MaxValue;
         private List<Vacancy> vacancies = new List<Vacancy>();
         private long looked, moved, quit, wouldMove, wouldQuit, stayed, searchJudged, searchChanged;
@@ -106,7 +107,7 @@ namespace SpatialDemand.Mod
             economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
         }
 
-        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; }
+        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; unitsPerMetre = double.NaN; }
         protected override void SwitchedOff() => ForgetCity();
         public override void Release() { }
         public override void Maintain() { }
@@ -124,6 +125,7 @@ namespace SpatialDemand.Mod
             using var all = people.ToEntityArray(Allocator.Temp);
             if (all.Length == 0) return;
             Calibrate(all);
+            if (double.IsNaN(unitsPerMetre)) return;
             int n = Math.Min(PeoplePerSweep, all.Length);
             for (int i = 0; i < n; i++)
             {
@@ -151,6 +153,7 @@ namespace SpatialDemand.Mod
             uint frame = simulation.frameIndex;
             var economy = economyQuery.GetSingleton<EconomyParameterData>();
             ReadVacancies(frame);
+            if (double.IsNaN(unitsPerMetre)) return;
             using var entities = searches.ToEntityArray(Allocator.Temp);
             foreach (var search in entities)
             {
@@ -211,9 +214,11 @@ namespace SpatialDemand.Mod
         {
             var em = EntityManager;
             var ratios = new List<double>();
-            for (int i = 0; i < Math.Min(all.Length, 600); i++)
+            int samples = Math.Min(all.Length, 3000);
+            int stride = Math.Max(1, all.Length / samples);
+            for (int i = 0; i < samples; i++)
             {
-                var c = all[(cursor + i * 7) % all.Length];
+                var c = all[(cursor + i * stride) % all.Length];
                 if (!em.HasComponent<Worker>(c)) continue;
                 var w = em.GetComponentData<Worker>(c);
                 if (w.m_LastCommuteTime <= 1 || !Home(c, out _, out var home) || !WorkplacePosition(w.m_Workplace, out var at)) continue;
@@ -306,8 +311,9 @@ namespace SpatialDemand.Mod
                 }
                 double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
-                double commute = worker.m_LastCommuteTime > 1 ? worker.m_LastCommuteTime
-                    : WorkplacePosition(worker.m_Workplace, out var at) ? (float)(math.distance(home.xz, at.xz) * unitsPerMetre) : 0;
+                // Estimated from distance as every other job is, so that the comparison is
+                // like for like; the game's own figure is one trip's, at one time of day.
+                double commute = WorkplacePosition(worker.m_Workplace, out var at) ? math.distance(home.xz, at.xz) * unitsPerMetre : worker.m_LastCommuteTime;
                 current.CommuteUnits = (float)commute;
                 current.Money = new JobOption
                 {
@@ -338,8 +344,7 @@ namespace SpatialDemand.Mod
                 if (level < 0) continue;
                 double premium = premiums && !v.CityService && localWages!.Premiums.TryGetValue(v.Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(level), p) - economy.GetWage(level) : 0;
-                float units = game.HasValue && game.Value.destination == v.Workplace && game.Value.duration > 0
-                    ? game.Value.duration : (float)(math.distance(home.xz, v.Position.xz) * unitsPerMetre);
+                float units = (float)(math.distance(home.xz, v.Position.xz) * unitsPerMetre);
                 options.Add(new Option
                 {
                     Job = v, Level = level, CommuteUnits = units,
