@@ -14,8 +14,8 @@ namespace SpatialDemand.Mod
     // always means the game decides, as without the mod.
     [FileLocation("SpatialDemand")]
     [SettingsUITabOrder(Section, AdvancedSection)]
-    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, EntryGroup, TradeGroup, DisplayGroup, WagesGroup, SharedGroup, SiteRecordsGroup, CheckGroup)]
-    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, EntryGroup, TradeGroup, DisplayGroup, WagesGroup, SharedGroup, SiteRecordsGroup, CheckGroup)]
+    [SettingsUIGroupOrder(BusinessGroup, LandValueGroup, ConstructionGroup, EntryGroup, ExitGroup, TradeGroup, JobsGroup, DisplayGroup, WagesGroup, SharedGroup, SiteRecordsGroup, CheckGroup)]
+    [SettingsUIShowGroupName(BusinessGroup, LandValueGroup, ConstructionGroup, EntryGroup, ExitGroup, TradeGroup, JobsGroup, DisplayGroup, WagesGroup, SharedGroup, SiteRecordsGroup, CheckGroup)]
     public sealed class Settings : ModSetting
     {
         // The capability switches are on the first tab. The second holds the numbers
@@ -31,6 +31,8 @@ namespace SpatialDemand.Mod
         public const string EntryGroup = "Entry";
         public const string TradeGroup = "Trade";
         public const string WagesGroup = "Wages";
+        public const string ExitGroup = "Exit";
+        public const string JobsGroup = "Jobs";
         public const string CheckGroup = "Check";
 
         public Settings(IMod mod) : base(mod) { SetDefaults(); }
@@ -74,6 +76,15 @@ namespace SpatialDemand.Mod
         [SettingsUISection(AdvancedSection, EntryGroup)]
         [SettingsUISlider(min = 1, max = 16, step = 1)]
         public int EntriesPerDay { get; set; }
+
+        [SettingsUISection(Section, ExitGroup)]
+        public CapabilityMode CompanyExit { get; set; }
+
+        [SettingsUISection(Section, JobsGroup)]
+        public CapabilityMode JobChoice { get; set; }
+        [SettingsUISection(AdvancedSection, JobsGroup)]
+        [SettingsUISlider(min = 0f, max = 2f, step = 0.05f, scalarMultiplier = 1f, unit = Game.UI.Unit.kFloatTwoFractions)]
+        public float CommuteValueShare { get; set; }
 
         [SettingsUISection(Section, TradeGroup)]
         public CapabilityMode TradePrices { get; set; }
@@ -132,6 +143,9 @@ namespace SpatialDemand.Mod
             CompanyEntry = CapabilityMode.Off;
             EntryVacantDays = 0.25f;
             EntriesPerDay = 4;
+            CompanyExit = CapabilityMode.Off;
+            JobChoice = CapabilityMode.Off;
+            CommuteValueShare = 0.5f;
             TradePrices = CapabilityMode.Off;
             TradeDepthPercent = 30;
             TradeHalfVolume = 20000;
@@ -166,6 +180,8 @@ namespace SpatialDemand.Mod
                 [s.GetOptionGroupLocaleID(Settings.SharedGroup)] = "Shared estimates",
                 [s.GetOptionGroupLocaleID(Settings.EntryGroup)] = "Site-led company entry",
                 [s.GetOptionGroupLocaleID(Settings.TradeGroup)] = "Outside trade prices",
+                [s.GetOptionGroupLocaleID(Settings.ExitGroup)] = "Business move-out by fit",
+                [s.GetOptionGroupLocaleID(Settings.JobsGroup)] = "Job choice by pay and commute",
                 [s.GetOptionGroupLocaleID(Settings.WagesGroup)] = "Local wages (experimental)",
                 [s.GetOptionGroupLocaleID(Settings.SiteRecordsGroup)] = "Site records (diagnostic)",
                 [s.GetOptionGroupLocaleID(Settings.CheckGroup)] = "Predictions against results (diagnostic)",
@@ -213,6 +229,12 @@ namespace SpatialDemand.Mod
 
                 [Label(nameof(Settings.CompanyEntry))] = "Site-led company entry",
                 [Desc(nameof(Settings.CompanyEntry))] = "A premise that has stood empty calls for the business type that would do best there, among the types the city already has, even when the game has no citywide demand for it. Apply creates that company and rents it the premise.",
+                [Label(nameof(Settings.CompanyExit))] = "Business move-out by fit",
+                [Desc(nameof(Settings.CompanyExit))] = "In place of the game's fixed limit, a company leaves once its money and stock have stayed below a year of the profit it is expected to make or has made, whichever is more, for a quarter day. That year shrinks by how poor a fit the company is against the best type the city has that could be there; one not expected to make money, not recently making money and with no money left goes. Its premises go on the market. Companies the mod cannot quote keep the game's own limit. Apply switches the game's own rule off.",
+                [Label(nameof(Settings.JobChoice))] = "Job choice by pay and commute",
+                [Desc(nameof(Settings.JobChoice))] = "People compare the jobs open to them nearby, the one they have, and not working, by what the household would have left a day: wage after tax, any local wage premium, their share of the company's payout to its staff, and the time spent commuting counted as money. Applies to the game's own job search and to a sweep of people already in work.",
+                [Label(nameof(Settings.CommuteValueShare))] = "Commute time, as a share of hourly pay",
+                [Desc(nameof(Settings.CommuteValueShare))] = "What an hour of commuting costs a worker, as a share of what an hour of the job pays. 0.5 is a common figure in transport studies.",
                 [Label(nameof(Settings.EntryVacantDays))] = "Empty for (game days)",
                 [Desc(nameof(Settings.EntryVacantDays))] = "How long a premise must stand empty before it calls for a business, so the game's own entry gets the first chance.",
                 [Label(nameof(Settings.EntriesPerDay))] = "Most companies per game day",

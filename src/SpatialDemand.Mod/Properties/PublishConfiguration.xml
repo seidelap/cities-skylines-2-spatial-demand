@@ -2,6 +2,6 @@
   <DisplayName Value="Spatial Demand" />
   <ShortDescription Value="Experimental local demand model for rents, vacancies, construction and business type." />
   <LongDescription>A test build. Each capability is switchable Off, Observe or Apply, and all are Off by default. Run in the game on a small city only.</LongDescription>
-  <ModVersion Value="0.16.1" />
+  <ModVersion Value="0.17.0" />
   <AccessLevel Value="Private" />
 </Publish>

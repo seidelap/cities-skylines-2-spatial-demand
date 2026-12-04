@@ -1,0 +1,447 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Game;
+using Game.Agents;
+using Game.Buildings;
+using Game.Citizens;
+using Game.Common;
+using Game.Companies;
+using Game.Economy;
+using Game.Pathfind;
+using Game.Prefabs;
+using Game.Simulation;
+using Game.Tools;
+using SpatialDemand.Core;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+using Transform = Game.Objects.Transform;
+
+namespace SpatialDemand.Mod
+{
+    // Capability: job choice by pay and commute. The game gives a person the nearest
+    // open job at their level and never looks at pay; people in work look again only
+    // when they are working below their education. Here a person compares every job
+    // open to them nearby, the one they have, and not working, by the household's
+    // wellbeing from money (the game's own wellbeing for spare money a day per person),
+    // with the time spent commuting counted as money at a share of the job's hourly
+    // pay. Pay is the wage after income tax, the local wage premium where local wages
+    // are applied, and the worker's share of the company's daily payout to its staff.
+    // Changing jobs takes a reluctance to beat, so nearly equal jobs do not swap people
+    // back and forth.
+    //
+    // Two places: the game's own job search, whose answer is judged just before the
+    // game acts on it (and changed to the best choice), and a sweep that looks at a
+    // few hundred people at a time, in work or not, so that people in work move too.
+    // Observe logs what people would do. Apply moves them. Nothing is kept between
+    // checks, so nothing is saved, and Release has nothing to hand back.
+    public partial class JobChoiceSystem : CapabilitySystem
+    {
+        private const int PeoplePerSweep = 300;
+        private const int NearestJobs = 24;
+        // Wellbeing points a change has to gain.
+        private const double Reluctance = 1;
+        private const double WellbeingLeast = -40, WellbeingMost = 40;
+
+        private sealed class Vacancy
+        {
+            public Entity Workplace, Prefab;
+            public float3 Position;
+            public FreeWorkplaces Free;
+            public bool CityService;
+            public double PayoutPerWorker;
+            public int Employees;
+        }
+
+        private sealed class Option
+        {
+            public Vacancy? Job;          // null: not working
+            public bool Current;
+            public int Level;
+            public float CommuteUnits;
+            public JobOption Money = new JobOption();
+            public double Score;
+        }
+
+        private SimulationSystem simulation = null!;
+        private TaxSystem taxes = null!;
+        private HomeScoreAdapter adapter = null!;
+        private HouseholdCosts costs = null!;
+        private EntityQuery people, vacanciesQuery, searches, economyQuery;
+        private int cursor;
+        private double unitsPerMetre = 0.006;
+        private uint vacanciesFrame = uint.MaxValue;
+        private List<Vacancy> vacancies = new List<Vacancy>();
+        private long looked, moved, quit, wouldMove, wouldQuit, stayed, searchJudged, searchChanged;
+        private uint lastSummary;
+
+        protected override string CapabilityName => "job-choice";
+        protected override CapabilityMode RequestedMode => Mod.Settings?.JobChoice ?? CapabilityMode.Off;
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => 1024;
+
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
+            taxes = World.GetOrCreateSystemManaged<TaxSystem>();
+            adapter = World.GetOrCreateSystemManaged<HomeScoreAdapter>();
+            costs = World.GetOrCreateSystemManaged<HouseholdCosts>();
+            people = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Citizen>(), ComponentType.ReadOnly<HouseholdMember>() },
+                None = new[] { ComponentType.ReadOnly<Game.Citizens.Student>(), ComponentType.ReadOnly<HealthProblem>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
+            vacanciesQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<FreeWorkplaces>(), ComponentType.ReadOnly<WorkProvider>(), ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadOnly<Employee>() },
+                None = new[] { ComponentType.ReadOnly<Game.Objects.OutsideConnection>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<MovingAway>() },
+            });
+            searches = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<JobSeeker>(), ComponentType.ReadOnly<Owner>(), ComponentType.ReadWrite<PathInformation>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>() },
+            });
+            economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
+        }
+
+        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; }
+        protected override void SwitchedOff() => ForgetCity();
+        public override void Release() { }
+        public override void Maintain() { }
+
+        // The sweep: a few hundred people at a time, round the city.
+        public override void Run(bool apply)
+        {
+            if (people.IsEmptyIgnoreFilter || economyQuery.IsEmptyIgnoreFilter) return;
+            EntityManager.CompleteAllTrackedJobs();
+            if (!adapter.Begin()) return;
+            uint frame = simulation.frameIndex;
+            var economy = economyQuery.GetSingleton<EconomyParameterData>();
+            costs.Refresh(frame);
+            ReadVacancies(frame);
+            using var all = people.ToEntityArray(Allocator.Temp);
+            if (all.Length == 0) return;
+            Calibrate(all);
+            int n = Math.Min(PeoplePerSweep, all.Length);
+            for (int i = 0; i < n; i++)
+            {
+                if (cursor >= all.Length) cursor = 0;
+                var citizen = all[cursor++];
+                Decide(citizen, null, apply, economy, out _);
+            }
+            if (unchecked(frame - lastSummary) >= 16384)
+            {
+                lastSummary = frame;
+                Mod.Log.Info($"job-choice status mode={Mode}: looked at {looked} people; moved {moved}, quit {quit}; would have moved {wouldMove}, would have quit {wouldQuit}; stayed {stayed}; " +
+                             $"the game's job search answers judged {searchJudged}, changed {searchChanged}; {vacancies.Count} workplaces with jobs open; commute {unitsPerMetre:F4} game units a metre");
+            }
+        }
+
+        // The game's job search: called just before the game acts on its answers.
+        internal void JudgeSearch()
+        {
+            if (Mode == CapabilityMode.Off || RequestedMode == CapabilityMode.Off || searches.IsEmptyIgnoreFilter) return;
+            bool apply = Mode == CapabilityMode.Apply && RequestedMode == CapabilityMode.Apply;
+            EntityManager.CompleteAllTrackedJobs();
+            if (!adapter.Begin() || economyQuery.IsEmptyIgnoreFilter) return;
+            var em = EntityManager;
+            uint frame = simulation.frameIndex;
+            var economy = economyQuery.GetSingleton<EconomyParameterData>();
+            ReadVacancies(frame);
+            using var entities = searches.ToEntityArray(Allocator.Temp);
+            foreach (var search in entities)
+            {
+                var path = em.GetComponentData<PathInformation>(search);
+                if ((path.m_State & PathFlags.Pending) != 0) continue;
+                var citizen = em.GetComponentData<Owner>(search).m_Owner;
+                if (!em.Exists(citizen) || !em.HasComponent<Citizen>(citizen)) continue;
+                var chosen = Decide(citizen, (path.m_Destination, path.m_Duration), false, economy, out bool judged);
+                if (!judged || chosen == null) continue;
+                searchJudged++;
+                // What the game would do with its own answer, and what is best.
+                Entity target = chosen.Job?.Workplace ?? Entity.Null;
+                if (chosen.Current && em.HasComponent<Worker>(citizen)) target = em.GetComponentData<Worker>(citizen).m_Workplace;
+                if (target == path.m_Destination) continue;
+                searchChanged++;
+                if (!apply) continue;
+                // The game's hiring takes the destination and its travel time as they stand.
+                if (chosen.Job == null && !chosen.Current && em.HasComponent<Worker>(citizen)) Quit(citizen);
+                path.m_Destination = target;
+                if (target != Entity.Null) path.m_Duration = chosen.CommuteUnits;
+                em.SetComponentData(search, path);
+            }
+        }
+
+        // The workplaces with jobs open, read again every 256 frames.
+        private void ReadVacancies(uint frame)
+        {
+            if (vacanciesFrame != uint.MaxValue && unchecked(frame - vacanciesFrame) < 256) return;
+            vacanciesFrame = frame;
+            var em = EntityManager;
+            vacancies = new List<Vacancy>();
+            using var entities = vacanciesQuery.ToEntityArray(Allocator.Temp);
+            foreach (var w in entities)
+            {
+                var free = em.GetComponentData<FreeWorkplaces>(w);
+                if (free.Count <= 0) continue;
+                var building = em.HasComponent<PropertyRenter>(w) ? em.GetComponentData<PropertyRenter>(w).m_Property : w;
+                if (building == Entity.Null || !em.HasComponent<Transform>(building)) continue;
+                bool company = em.HasComponent<CompanyData>(w);
+                int employees = em.GetBuffer<Employee>(w, true).Length;
+                double payout = 0;
+                if (company && em.HasBuffer<Resources>(w))
+                {
+                    int money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Resources>(w, true));
+                    // The game pays an eighth of a company's money a day, in equal shares.
+                    if (money > 0) payout = money / 8.0 / (employees + 1);
+                }
+                vacancies.Add(new Vacancy
+                {
+                    Workplace = w, Prefab = em.GetComponentData<PrefabRef>(w).m_Prefab, Position = em.GetComponentData<Transform>(building).m_Position,
+                    Free = free, CityService = !company, PayoutPerWorker = payout, Employees = employees,
+                });
+            }
+        }
+
+        // Game commute units per metre of straight line, from people in work now.
+        private void Calibrate(NativeArray<Entity> all)
+        {
+            var em = EntityManager;
+            var ratios = new List<double>();
+            for (int i = 0; i < Math.Min(all.Length, 600); i++)
+            {
+                var c = all[(cursor + i * 7) % all.Length];
+                if (!em.HasComponent<Worker>(c)) continue;
+                var w = em.GetComponentData<Worker>(c);
+                if (w.m_LastCommuteTime <= 1 || !Home(c, out _, out var home) || !WorkplacePosition(w.m_Workplace, out var at)) continue;
+                double d = math.distance(home.xz, at.xz);
+                if (d > 50) ratios.Add(w.m_LastCommuteTime / d);
+            }
+            if (ratios.Count < 20) return;
+            ratios.Sort();
+            unitsPerMetre = ratios[ratios.Count / 2];
+        }
+
+        private bool Home(Entity citizen, out Entity household, out float3 position)
+        {
+            var em = EntityManager;
+            position = default;
+            household = em.GetComponentData<HouseholdMember>(citizen).m_Household;
+            if (household == Entity.Null || !em.Exists(household) || !em.HasComponent<PropertyRenter>(household)) return false;
+            if (em.HasComponent<TouristHousehold>(household) || em.HasComponent<CommuterHousehold>(household) || em.HasComponent<MovingAway>(household)) return false;
+            var home = em.GetComponentData<PropertyRenter>(household).m_Property;
+            if (home == Entity.Null || !em.HasComponent<Transform>(home)) return false;
+            position = em.GetComponentData<Transform>(home).m_Position;
+            return true;
+        }
+
+        private bool WorkplacePosition(Entity workplace, out float3 position)
+        {
+            var em = EntityManager;
+            position = default;
+            if (workplace == Entity.Null || !em.Exists(workplace)) return false;
+            var building = em.HasComponent<PropertyRenter>(workplace) ? em.GetComponentData<PropertyRenter>(workplace).m_Property : workplace;
+            if (building == Entity.Null || !em.HasComponent<Transform>(building)) return false;
+            position = em.GetComponentData<Transform>(building).m_Position;
+            return true;
+        }
+
+        private double NetWage(int level, bool cityService, EconomyParameterData economy, NativeArray<int> rates) =>
+            JobChoice.NetWage(economy.GetWage(level, cityService), economy.m_ResidentialMinimumEarnings, TaxSystem.GetResidentialTaxRate(level, rates));
+
+        private double HourlyPay(int level, bool cityService, EconomyParameterData economy)
+        {
+            double hours = 24 * ((economy.m_WorkDayEnd - economy.m_WorkDayStart + 1) % 1);
+            return economy.GetWage(level, cityService) / Math.Max(1, hours);
+        }
+
+        // Works out the best choice for a person and, in the sweep under Apply, makes it.
+        // The game's own answer, where there is one, is among the options. Null where the
+        // person is not one this capability judges.
+        private Option? Decide(Entity citizen, (Entity destination, float duration)? game, bool apply, EconomyParameterData economy, out bool judged)
+        {
+            judged = false;
+            var em = EntityManager;
+            var data = em.GetComponentData<Citizen>(citizen);
+            if (data.GetAge() != CitizenAge.Adult) return null;
+            if (!Home(citizen, out var household, out var home)) return null;
+            if (!em.HasBuffer<HouseholdCitizen>(household)) return null;
+            var members = em.GetBuffer<HouseholdCitizen>(household, true);
+            var rates = taxes.GetTaxRates();
+            var workers = GetComponentLookup<Worker>(true);
+            var citizens = GetComponentLookup<Citizen>(true);
+            var health = GetComponentLookup<HealthProblem>(true);
+            double income = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates);
+            bool working = em.HasComponent<Worker>(citizen);
+            var worker = working ? em.GetComponentData<Worker>(citizen) : default;
+            // A job outside the city is left to the game.
+            if (working && (worker.m_Workplace == Entity.Null || !em.Exists(worker.m_Workplace) || em.HasComponent<Game.Objects.OutsideConnection>(worker.m_Workplace))) return null;
+            bool benefit = data.m_UnemploymentCounter < economy.m_UnemploymentAllowanceMaxDays * PayWageSystem.kUpdatesPerDay;
+            double notWorkingPay = benefit ? economy.m_UnemploymentBenefit : 0;
+            bool currentCityService = working && !em.HasComponent<CompanyData>(worker.m_Workplace);
+            double ownNow = working ? NetWage(worker.m_Level, currentCityService, economy, rates) : notWorkingPay;
+            double other = income - ownNow;
+            var renting = em.GetComponentData<PropertyRenter>(household);
+            var homePrefab = em.GetComponentData<PrefabRef>(renting.m_Property).m_Prefab;
+            double homeCost = renting.m_Rent + costs.HomeBills(renting.m_Property, homePrefab, economy);
+            double share = Mod.Settings?.CommuteValueShare ?? 0.5;
+            var localWages = World.GetExistingSystemManaged<LocalWageSystem>();
+            bool premiums = localWages != null && localWages.Applied;
+            int education = data.GetEducationLevel();
+
+            var options = new List<Option>();
+            var notWorking = new Option { Current = !working, Money = new JobOption { NetPay = notWorkingPay } };
+            options.Add(notWorking);
+            if (working)
+            {
+                var current = new Option { Current = true, Level = worker.m_Level, CommuteUnits = worker.m_LastCommuteTime };
+                double payout = 0;
+                if (!currentCityService && em.HasBuffer<Resources>(worker.m_Workplace) && em.HasBuffer<Employee>(worker.m_Workplace))
+                {
+                    int money = EconomyUtils.GetResources(Resource.Money, em.GetBuffer<Resources>(worker.m_Workplace, true));
+                    if (money > 0) payout = money / 8.0 / Math.Max(1, em.GetBuffer<Employee>(worker.m_Workplace, true).Length);
+                }
+                double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
+                    ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
+                double commute = worker.m_LastCommuteTime > 1 ? worker.m_LastCommuteTime
+                    : WorkplacePosition(worker.m_Workplace, out var at) ? (float)(math.distance(home.xz, at.xz) * unitsPerMetre) : 0;
+                current.CommuteUnits = (float)commute;
+                current.Money = new JobOption
+                {
+                    NetPay = ownNow + payout + premium,
+                    CommuteHours = JobChoice.CommuteHours(commute),
+                    HourlyPay = HourlyPay(worker.m_Level, currentCityService, economy),
+                };
+                options.Add(current);
+            }
+            // The nearest workplaces with a job open at a level this person can take.
+            var near = new List<(Vacancy v, double d)>();
+            foreach (var v in vacancies)
+            {
+                if (working && v.Workplace == worker.m_Workplace) continue;
+                if (v.Free.GetBestFor(education) < 0) continue;
+                near.Add((v, math.distance(home.xz, v.Position.xz)));
+            }
+            near.Sort((a, b) => a.d.CompareTo(b.d));
+            var considered = near.Take(NearestJobs).Select(x => x.v).ToList();
+            if (game.HasValue && game.Value.destination != Entity.Null)
+            {
+                var g = vacancies.FirstOrDefault(v => v.Workplace == game.Value.destination);
+                if (g != null && !considered.Contains(g)) considered.Add(g);
+            }
+            foreach (var v in considered)
+            {
+                int level = v.Free.GetBestFor(education);
+                if (level < 0) continue;
+                double premium = premiums && !v.CityService && localWages!.Premiums.TryGetValue(v.Workplace, out var p)
+                    ? LocalWage.DailyAmount(economy.GetWage(level), p) - economy.GetWage(level) : 0;
+                float units = game.HasValue && game.Value.destination == v.Workplace && game.Value.duration > 0
+                    ? game.Value.duration : (float)(math.distance(home.xz, v.Position.xz) * unitsPerMetre);
+                options.Add(new Option
+                {
+                    Job = v, Level = level, CommuteUnits = units,
+                    Money = new JobOption
+                    {
+                        NetPay = NetWage(level, v.CityService, economy, rates) + premium + v.PayoutPerWorker,
+                        CommuteHours = JobChoice.CommuteHours(units),
+                        HourlyPay = HourlyPay(level, v.CityService, economy),
+                    },
+                });
+            }
+            var scores = new List<double>(options.Count);
+            foreach (var o in options)
+            {
+                double spare = JobChoice.Spare(o.Money, other, homeCost, members.Length, share);
+                o.Score = Math.Min(WellbeingMost, Math.Max(WellbeingLeast, adapter.ConsumptionWellbeing(spare)));
+                scores.Add(o.Score);
+            }
+            int currentIndex = options.FindIndex(o => o.Current);
+            int chosen = JobChoice.Choose(scores, currentIndex, Reluctance);
+            judged = true;
+            looked++;
+            var pick = options[chosen];
+            if (game.HasValue) return pick;
+            if (pick.Current) { stayed++; return pick; }
+            if (pick.Job == null)
+            {
+                if (!apply) { wouldQuit++; return pick; }
+                Quit(citizen);
+                quit++;
+                return pick;
+            }
+            if (!apply) { wouldMove++; return pick; }
+            Hire(citizen, pick, working);
+            moved++;
+            return pick;
+        }
+
+        private void Quit(Entity citizen)
+        {
+            var em = EntityManager;
+            if (em.HasComponent<TravelPurpose>(citizen))
+            {
+                var purpose = em.GetComponentData<TravelPurpose>(citizen).m_Purpose;
+                if (purpose == Purpose.GoingToWork || purpose == Purpose.Working) em.RemoveComponent<TravelPurpose>(citizen);
+            }
+            em.RemoveComponent<Worker>(citizen);
+        }
+
+        // As the game hires: the worker joins the workplace's staff at the best level
+        // open to them, on a shift drawn the game's way.
+        private void Hire(Entity citizen, Option pick, bool working)
+        {
+            var em = EntityManager;
+            var v = pick.Job!;
+            if (!em.Exists(v.Workplace) || !em.HasBuffer<Employee>(v.Workplace)) return;
+            if (working) Quit(citizen);
+            em.GetBuffer<Employee>(v.Workplace).Add(new Employee { m_Worker = citizen, m_Level = (byte)pick.Level });
+            var shift = Workshift.Day;
+            if (em.HasComponent<WorkplaceData>(v.Prefab))
+            {
+                var wd = em.GetComponentData<WorkplaceData>(v.Prefab);
+                var data = em.GetComponentData<Citizen>(citizen);
+                float r = new Unity.Mathematics.Random(1 + (simulation.frameIndex ^ data.m_PseudoRandom)).NextFloat();
+                if (r < wd.m_EveningShiftProbability) shift = Workshift.Evening;
+                else if (r < wd.m_EveningShiftProbability + wd.m_NightShiftProbability) shift = Workshift.Night;
+            }
+            em.AddComponentData(citizen, new Worker { m_Workplace = v.Workplace, m_Level = (byte)pick.Level, m_LastCommuteTime = pick.CommuteUnits, m_Shift = shift });
+            // One job fewer open there until the game counts again.
+            switch (pick.Level)
+            {
+                case 0: if (v.Free.m_Uneducated > 0) v.Free.m_Uneducated--; break;
+                case 1: if (v.Free.m_PoorlyEducated > 0) v.Free.m_PoorlyEducated--; break;
+                case 2: if (v.Free.m_Educated > 0) v.Free.m_Educated--; break;
+                case 3: if (v.Free.m_WellEducated > 0) v.Free.m_WellEducated--; break;
+                default: if (v.Free.m_HighlyEducated > 0) v.Free.m_HighlyEducated--; break;
+            }
+            if (em.HasComponent<FreeWorkplaces>(v.Workplace)) em.SetComponentData(v.Workplace, v.Free);
+        }
+    }
+
+    // Judges the game's job search answers just before the game acts on them.
+    public partial class JobChoiceGate : GameSystemBase
+    {
+        private JobChoiceSystem capability = null!;
+        private bool stopped;
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => 16;
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            capability = World.GetOrCreateSystemManaged<JobChoiceSystem>();
+        }
+        protected override void OnUpdate()
+        {
+            if (stopped) return;
+            long started = Timing.Start();
+            try { capability.JudgeSearch(); }
+            catch (Exception error)
+            {
+                // Like a fault in a capability: stop for the session and say so once.
+                stopped = true;
+                Mod.Log.Error(error, "job-choice stopped judging the game's job search for this session; the game's search decides");
+            }
+            finally { Timing.Stop("job-choice search", started); }
+        }
+    }
+}

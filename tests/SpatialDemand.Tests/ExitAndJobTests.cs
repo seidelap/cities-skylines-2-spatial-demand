@@ -1,0 +1,70 @@
+using System;
+using SpatialDemand.Core;
+
+internal static class ExitAndJobTests
+{
+    private static void Near(double expected, double actual, double tolerance = 1e-6)
+    {
+        if (Math.Abs(expected - actual) > tolerance)
+            throw new InvalidOperationException($"expected {expected}, got {actual}");
+    }
+
+    public static void Run(Action<string, Action> test)
+    {
+        test("a best fit keeps a year of its expected profit as its limit", () =>
+            Near(-12 * 50000, CompanyExit.Limit(50000, 0, 50000)));
+        test("a year of actual profit counts where it is more than expected", () =>
+            Near(-900000, CompanyExit.Limit(10000, 900000, 0)));
+        test("a poor fit keeps a small share", () =>
+            // own 5,000 a day against 50,000 for the best type: fit 0.1, a year 60,000.
+            Near(-6000, CompanyExit.Limit(5000, 0, 50000)));
+        test("unprofitable, not recently profitable: no buffer at all", () =>
+            Near(0, CompanyExit.Limit(-2000, -50000, 80000)));
+        test("where nothing makes money, there is no buffer either", () =>
+            Near(0, CompanyExit.Limit(-100, 0, -50)));
+        test("two near-equal types get near-equal limits", () =>
+        {
+            double a = CompanyExit.Limit(49000, 0, 50000), b = CompanyExit.Limit(50000, 0, 49000);
+            Assert.True(Math.Abs(a - b) / Math.Abs(b) < 0.05);
+        });
+        test("fit is 1 where the best is no better", () =>
+        {
+            Near(1, CompanyExit.Fit(10, 5));
+            Near(1, CompanyExit.Fit(10, double.NaN));
+            Near(0.25, CompanyExit.Fit(5, 20));
+        });
+        test("the rolling year starts at the first day and moves toward new days", () =>
+        {
+            Near(120, CompanyExit.Roll(double.NaN, 10, 0, true));
+            double y = CompanyExit.Roll(120, 0, 12, false);
+            Near(120 * Math.Exp(-1), y);
+            Near(120, CompanyExit.Roll(120, 10, 3, false));
+        });
+        test("below the limit long enough, across a frame counter wrap", () =>
+        {
+            Assert.True(!CompanyExit.BelowLongEnough(100, 50, 65536));
+            Assert.True(CompanyExit.BelowLongEnough(10, uint.MaxValue - 70000, 65536));
+        });
+
+        test("the game's commute time in hours", () =>
+            // 4,369 units = 60 x 4,369 frames = one day x 1 / 1 ... a full day is 262,144 / 60.
+            Near(24, JobChoice.CommuteHours(262144.0 / 60.0)));
+        test("income tax only above the minimum earnings", () =>
+        {
+            Near(1000, JobChoice.NetWage(1000, 1200, 10));
+            Near(1900, JobChoice.NetWage(2000, 1000, 10));
+        });
+        test("commuting costs its time at a share of hourly pay", () =>
+        {
+            var o = new JobOption { NetPay = 1000, CommuteHours = 1, HourlyPay = 100 };
+            Near(100, JobChoice.CommuteCost(o, 0.5));
+            Near((500 + 1000 - 300 - 100) / 2.0, JobChoice.Spare(o, 500, 300, 2, 0.5));
+        });
+        test("choose the best, but stay unless it beats the current by the reluctance", () =>
+        {
+            Assert.Equal(2, JobChoice.Choose(new[] { 5.0, 6.0, 9.0 }, 0, 1));
+            Assert.Equal(0, JobChoice.Choose(new[] { 5.0, 5.5, 5.9 }, 0, 1));
+            Assert.Equal(1, JobChoice.Choose(new[] { double.NaN, 3.0 }, -1, 1));
+        });
+    }
+}
