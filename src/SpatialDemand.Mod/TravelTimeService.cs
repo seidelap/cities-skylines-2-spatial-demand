@@ -91,6 +91,11 @@ namespace SpatialDemand.Mod
         }
         private struct ManyAsked { public HomeKey Key; public List<Entity> Places; public uint Frame; }
         private const int MaxWaitingMany = 64, MaxAskedManyPerUpdate = 16, MaxResults = 512;
+        // How far a person's search may spread, in the search's own cost: about two hours
+        // one way (a cost of about 1.7 for each of the game's time units, 182 of them an
+        // hour, measured on Granit). A search stops there instead of covering the whole
+        // city to reach a far workplace; one beyond it has no route.
+        private const float MaxSearchCost = 1.7f * 182f * 2f;
         private readonly Dictionary<HomeKey, Reach> reached = new Dictionary<HomeKey, Reach>();
         private readonly Dictionary<HomeKey, HashSet<Entity>> wantedMany = new Dictionary<HomeKey, HashSet<Entity>>();
         private readonly Queue<HomeKey> lineMany = new Queue<HomeKey>();
@@ -98,7 +103,7 @@ namespace SpatialDemand.Mod
         private readonly Stack<Entity> spareMany = new Stack<Entity>();
         private bool madeMany;
         private PathfindQueueSystem pathQueue = null!;
-        private long askedMany, answeredMany, placesMany, resultsMany, gaveUpMany, waitFramesMany;
+        private long askedMany, answeredMany, placesMany, resultsMany, reachedMany, gaveUpMany, waitFramesMany;
         private readonly HashSet<Key> busy = new HashSet<Key>();
         private readonly Queue<Wanted> inLine = new Queue<Wanted>();
         private readonly List<Entity> leftFromSave = new List<Entity>();
@@ -283,7 +288,7 @@ namespace SpatialDemand.Mod
                 foreach (var old in reached.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) reached.Remove(old);
                 if (askedMany > 0)
                     Mod.Log.Info($"travel times, one search a person: {reached.Count} homes known; asked the game {askedMany} times for {placesMany} places in all, answered {answeredMany} " +
-                                 $"with {resultsMany} results, gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
+                                 $"with {resultsMany} results ({reachedMany} places reached), gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
                                  $"{waitingMany.Count} waiting, {lineMany.Count} homes in line");
                 foreach (var old in known.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) known.Remove(old);
                 Mod.Log.Info($"travel times (time of day {time.normalizedTime * 24:F1} h{(Rush ? ", rush" : "")}): {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
@@ -349,6 +354,7 @@ namespace SpatialDemand.Mod
                             resultsMany++;
                             if (!reach.Units.TryGetValue(r.m_Destination, out float was) || r.m_Duration < was) reach.Units[r.m_Destination] = r.m_Duration;
                         }
+                        reachedMany += reach.Units.Count;
                     }
                     if (!pending && !gone) reached[kv.Value.Key] = reach;
                     else if (!reached.ContainsKey(kv.Value.Key)) reached[kv.Value.Key] = reach;
@@ -422,6 +428,7 @@ namespace SpatialDemand.Mod
             var item = Item(Entity.Null, home, home, car);
             var parameters = item.m_Parameters;
             parameters.m_PathfindFlags |= PathfindFlags.MultipleDestinations;
+            parameters.m_MaxCost = MaxSearchCost;
             var starts = new UnsafeList<PathTarget>(8, Allocator.Temp);
             var finish = new UnsafeList<PathTarget>(Math.Max(8, buildings.Count * 4), Allocator.Temp);
             FrontLanes(home, car, home, ref starts);
