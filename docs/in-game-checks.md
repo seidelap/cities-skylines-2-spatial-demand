@@ -880,6 +880,14 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
     19 of 20 homes. The miss comes from the via figure under the direct one above.
     Always searching the 5 nearest as well raised the count to 7 to 14 and found
     nothing more.
+  - **The 32 via points used as landmarks as well** (a third run, 33,380 searches in
+    8,480 frames): the lower bound rose to a median 0.75 of the direct cost (10th
+    percentile 0.58, 90th 0.96; at least half for 96% of trips), against 0.41 from
+    the edge streets alone. Pruning then searched a median of 2 of 30 workplaces
+    (at most 4 or 5) and found the best for all 20 homes, for the fastest commute
+    and with pay differences alike. The bound failed (above the direct cost by more
+    than 2%) for 1% of trips, and the via cost was under the direct cost for 10%:
+    the same unexplained gap as above.
 
 ## For every capability that is added
 
