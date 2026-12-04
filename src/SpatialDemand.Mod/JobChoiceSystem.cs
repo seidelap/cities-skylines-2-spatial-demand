@@ -227,12 +227,18 @@ namespace SpatialDemand.Mod
                 if ((path.m_State & PathFlags.Pending) != 0) continue;
                 var citizen = em.GetComponentData<Owner>(search).m_Owner;
                 if (!em.Exists(citizen) || !em.HasComponent<Citizen>(citizen)) continue;
+                // A job outside the city is left to the game.
+                if (path.m_Destination != Entity.Null && em.HasComponent<Game.Objects.OutsideConnection>(path.m_Destination)) continue;
                 var chosen = Decide(citizen, (path.m_Destination, path.m_Duration), false, economy, out bool judged);
                 if (!judged || chosen == null) continue;
                 searchJudged++;
-                // What the game would do with its own answer, and what is best.
+                // What the game would do with its own answer, and what is best. No answer,
+                // or the job the person has, both leave the person as they are.
+                Entity now = em.HasComponent<Worker>(citizen) ? em.GetComponentData<Worker>(citizen).m_Workplace : Entity.Null;
+                bool gameLeaves = path.m_Destination == Entity.Null || path.m_Destination == now;
                 Entity target = chosen.Job?.Workplace ?? Entity.Null;
-                if (chosen.Current && em.HasComponent<Worker>(citizen)) target = em.GetComponentData<Worker>(citizen).m_Workplace;
+                if (chosen.Current) target = now;
+                if (chosen.Current && gameLeaves) continue;
                 if (target == path.m_Destination) continue;
                 searchChanged++;
                 if (!apply) continue;

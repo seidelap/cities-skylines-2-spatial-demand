@@ -11,10 +11,11 @@ nearby, instead of to citywide demand bars.
 - [In-game checks](docs/in-game-checks.md): what has been tried in the game.
 - [References](docs/references.md): where claims about the game come from.
 
-**Status: version 0.16.1, a test build.** Five capabilities and two displays are built
+**Status: version 0.17.0, a test build.** Five capabilities and two displays are built
 and have been run in the game (1.7.0f1) on a small city: business type by site, market
 land value, construction by fill price, site-led company entry and outside trade
-prices, with a demand display and a map view. Local wages is experimental. Everything
+prices, with a demand display and a map view. Two more are new in 0.17 and not yet
+tuned: business move-out by fit and job choice by pay and commute. Local wages is experimental. Everything
 is Off by default. What each version did in the game is in the
 [in-game checks](docs/in-game-checks.md). 0.16 is the first version run on a large
 city (the game's benchmark city, 106,000 people, and a downloaded city of 200,000), for up to an hour at a time; the mod's own
@@ -80,7 +81,7 @@ write into the installed mods folder.
 | `src/SpatialDemand.Mod/Mod.cs` | Entry point: which system runs where in the game's update |
 | `src/SpatialDemand.Mod/CapabilitySystem.cs` | Base for every capability in the game |
 | `src/SpatialDemand.Mod/Settings.cs` | The settings and their descriptions |
-| `BusinessSitesSystem.cs`, `MarketLandValueSystem.cs`, `ConstructionGateSystem.cs`, `CompanyEntrySystem.cs`, `TradePriceSystem.cs`, `LocalWageSystem.cs` | The capabilities |
+| `BusinessSitesSystem.cs`, `MarketLandValueSystem.cs`, `ConstructionGateSystem.cs`, `CompanyEntrySystem.cs`, `CompanyExitSystem.cs`, `JobChoiceSystem.cs`, `TradePriceSystem.cs`, `LocalWageSystem.cs` | The capabilities |
 | `HousingProjection.cs`, `SeekerRecorder.cs`, `HomeScoreAdapter.cs`, `HouseholdCosts.cs` | Shared: households, homes and what a home is worth |
 | `BusinessBook.cs`, `BusinessSiteMarket.cs`, `LabourMarket.cs`, `SalesMeterSystem.cs`, `SiteRecordsSystem.cs` | Shared: companies, premises, staff and sales |
 | `ProposalEvaluator.cs` | Shared: judging a building the game proposes |

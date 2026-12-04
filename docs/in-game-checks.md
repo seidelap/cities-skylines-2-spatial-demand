@@ -804,6 +804,52 @@ Paradox Mods (made on 1.6, no mods, no DLC), 198,208 people, 4,496 road segments
   on 9 of 1,461 full home streets, as in the benchmark city. Of 760 full business
   streets 400 were looked at, and no company looking for premises bid on any.
 
+## Version 0.17.0 — business move-out and job choice in a city of 200,000
+
+4 December, game 1.7.0f1, the Granit city (208,000 people, 2,246 companies), the
+five earlier capabilities on Apply, at the fastest speed. Two short runs with the
+new capabilities on Observe, then about 50 minutes over two runs on Apply.
+
+- **Move-out and refill worked end to end.** After a quarter day below their
+  limits eight companies left, four at a check: four restaurants, three recreation
+  shops and an oil company. Each shop was losing money (20,018 to 251,395 a day
+  expected, a rolling year of -290,219 to -3,790,031), had a worth of -13,399 to
+  -136,368 against a limit of nothing, and stood where another type would keep
+  11,369 to 1,039,991 a day. Business sites refilled five of the premises within
+  two minutes, with the type the comparison had named: where the best type would
+  keep 1,039,991 a day, a convenience food shop was placed with 1,039,991 left.
+- **About 30 of 2,246 companies were below their limit** at any time; the game's
+  own -5,000,000 would have caught none of them.
+- **A fault found: the oil company had no quote** and was judged by its record
+  alone. A company the mod cannot quote was meant to keep the game's limit. Fixed
+  after the run; the fix is compiled but has not been run in the game.
+- **Company entry did not get its turn:** premises have to stand empty a quarter
+  day first, and the test machine stopped before that.
+- **Records come back from a save:** 2,211 companies' rolling year and 29 below
+  their limit. The average of company money that job choice keeps was added later
+  and its reload was not checked.
+- **Job choice, first try: 149 of 179 people would have changed jobs.** A fault:
+  the job a person had was costed by the commute the game measured and every
+  other by distance, with a time per metre 35 times too low before any worker had
+  been seen. Every commute is now estimated the same way, and nobody is judged
+  before the time per metre is known (0.21 to 0.22 game units a metre here).
+- **Job choice on Apply moves far too many people.** With payout averaged over a
+  day, the score without limits and the commute cost rising with its square, the
+  sweep still moved about a third of those it judged: 1,148 changed jobs and 167
+  quit of 3,253 in eleven minutes. Workplaces with jobs open rose from 3 to 291.
+  The sweep then judged only 73 people in the next eleven minutes, for a reason
+  not found. Whether switching settles after everyone has been looked at once was
+  not seen: a full round of the city takes about 2.7 game days.
+- **People quit for the benefit:** a level 1 job paying 1,475 with a commute of 1.8
+  hours each way lost to not working on a benefit of 800, though the benefit ends.
+- **The count of the game's job search answers changed (99%) overstated it:** a
+  person kept in the job they had counted as a change. Fixed after the run.
+- **Cost.** Judging the game's job search answers took 13.7 to 26.5 s a stretch
+  of 16,384 frames, 2.3 to 3.9% of the time, about 2 ms an answer; the mod's work
+  in all was 4.0 to 7.5%. Too much; not yet cut.
+- **Not built:** travel to work in the mod's home model. Not exercised: the two
+  capabilities switched off again in a running game.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.

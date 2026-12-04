@@ -258,10 +258,12 @@ namespace SpatialDemand.Mod
                     }
                 }
             }
-            if (double.IsNaN(expected) && double.IsNaN(year))
+            // Without a quote there is no knowing what the company could expect there, so
+            // it is held to the game's limit, whatever its record.
+            if (double.IsNaN(expected))
             {
                 unjudged++;
-                how = "the game's own limit: no quote and no record";
+                how = "the game's own limit: no quote";
                 return GameLimit;
             }
             judged++;

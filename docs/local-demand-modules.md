@@ -37,6 +37,8 @@ from the source snapshot in [references](references.md), not the current game.
   0.15" below.
 - **Version 0.16 fixes faults in how capabilities switch and cuts the work that grew
   with the size of the city.** See "Built in 0.16" below.
+- **Version 0.17 adds two capabilities, both still being tuned:** business move-out
+  by fit and job choice by pay and commute. See "Built in 0.17" below.
 - **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
   source. Systems live for the whole game session, so every capability and service
   now forgets the loaded city before another save loads. See
@@ -132,6 +134,8 @@ Each has modules of its own and touches nothing above.
 |---|---|---|---|
 | Site-led company entry | `CompanyEntrySystem`; entry choice in the core | New company entities, created the way the game's spawner creates them, and a rent request | The game's spawner skips a product while a company of it is still seeking, so the two do not double up |
 | Outside trade prices with depth | `TradePriceSystem`; price targets and drift in the core | Each tradable product's price, from the game's running net trade per product | Every price in the game is anchored to that one figure, so all systems see the same price; prices are prefab data, set once when the game starts and never saved |
+| Business move-out by fit | `CompanyExitSystem`; the limit in the core | The game's own way of making a company leave (`MovingAway`), and, while applied, the game's fixed limit switched off | The game's own move-away for high taxes and labour shortage still runs. The premises go on the market, where business sites and company entry can fill them |
+| Job choice by pay and commute | `JobChoiceSystem`, `JobChoiceGate`; the choice in the core | A worker's workplace, the workplace's staff list, and the destination of the game's job search just before the game acts on it | The game's job search still decides who looks and when; its answer is replaced by the best choice |
 | Local wages | `LocalWageSystem`; premium steps in the core | Money from each company to its workers' households, as a premium on the citywide wage | The game reads the citywide wage inside compiled jobs (pay, household income, wage bills, graduation), which a mod cannot safely change, so those figures and the game's job search still see the citywide wage |
 
 What changed from the plan: trade depth moves the product's price rather than the
@@ -256,8 +260,8 @@ game's accounts, and how market land value and the staffing projection work.
   are applied.
 - **Left as it is.** The local wage premium still climbs wherever jobs stay open and
   nobody nearby is out of work, and the game's job search does not react to it.
-- **Decided for when workers choose jobs by pay (not built).** Pay at a workplace is
-  to count the game's payout as well as the wage and the premium: once a day a
+- **Workers choosing jobs by pay (built in 0.17, job choice).** Pay at a workplace
+  counts the game's payout as well as the wage and the premium: once a day a
   company with cash pays an eighth of it to its workers' households in equal shares.
 
 ### Built in 0.12
@@ -431,6 +435,56 @@ how they combine.
   A save made with the mod still loads without it: the game skips the data of a
   system it does not have. Only the diagnostics' tracking and the list of companies
   being kept waiting for a site still start again on a load.
+
+### Built in 0.17
+
+Two new capabilities, each Off / Observe / Apply. Both run without errors in a city
+of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
+
+- **Business move-out by fit.** The game removes a company once its worth (money
+  and stock) has stayed below a fixed -5,000,000 for a quarter day, whatever the
+  company. Rent cannot move a company either: it is a hundredth of takings or less.
+  Here the limit is the company's own prospects:
+  - a year (12 game days) of the profit after rent it is expected to make where it
+    is, or of the profit it has made, whichever is more, and never less than nothing;
+  - times its fit: that same daily profit against the best type the city has that
+    could be at its premises, from 0 to 1.
+  So a best-fit company may go a year of its profit into the red; a poor fit a small
+  share of that; one not expected to make money, not recently making money and with
+  no worth left has no room at all. Where nothing would make money at the premises
+  there is no room either. A quarter day below the limit, as in the game, and it
+  leaves the game's own way; at most four a check.
+- **The actual year is a rolling one,** forgetting with a time constant of a year,
+  from each company's day by the game's accounts. It and the time each company has
+  been below its limit are saved with the city.
+- **A company the mod cannot quote** (a warehouse, an extractor, a type with no
+  company to go by) is held to the game's -5,000,000 here, since Apply switches
+  the game's own rule off; Release switches it back on.
+- **A new company starts with worth of exactly nothing:** the game gives it stock
+  and takes the stock's value from its money. So a limit of nothing would remove a
+  poor fit a quarter day after it opened; that is intended for one with no prospects.
+- **Job choice by pay and commute.** The game gives a job seeker the nearest open
+  job by route and never looks at pay; people in work look again only while working
+  below their education. Here a person compares up to 24 of the nearest workplaces
+  with a job open at their level, the job they have, and not working (with the
+  unemployment benefit while it lasts), by the game's own curve of wellbeing from
+  spare money a day per person in the household, without the limits the game puts
+  on the result. Changing takes a point of wellbeing to beat.
+  - Pay is the wage after income tax, the local wage premium where local wages are
+    applied, and the worker's share of the company's payout, judged by the company's
+    money averaged over about a day (saved with the city).
+  - Commuting costs time at a share of the job's hourly pay (0.5 by default), and
+    more than in proportion: an hour each way costs twice its time, five hours six
+    times.
+  - No commute is measured for a job a person does not have, so every commute is
+    estimated from straight-line distance, with the time per metre taken from people
+    in work now (the middle of up to 3,000). Nobody is judged before that is known.
+  - It acts in two places: the answers of the game's own job search, just before the
+    game hires on them, and a sweep of 300 residents every 1,024 frames.
+- **Not built:** travel to work in the mod's own home model. The game's home search
+  does count it: it searches by route from the workplace of the household's first
+  worker, with each home's score as part of the cost. The mod ranks homes by score
+  and money only.
 
 ### Built in 0.16
 
