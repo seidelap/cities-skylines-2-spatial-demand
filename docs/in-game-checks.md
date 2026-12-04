@@ -858,6 +858,29 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
   one from out of work, checks every three days, a new job kept for a year, and the
   benefit counted only for the days left of it.
 
+- **Via points and landmarks measured** (the via survey, two runs on Granit, at
+  night game time). From 600 car commutes over a kilometre the streets most routes
+  pass were chosen, and 200 other commutes tested; 20,580 route searches took 5,264
+  frames, none given up.
+  - Share of test routes passing a chosen street: 8 streets 63 to 67%, 16 68 to 75%,
+    32 79 to 80%, 64 82 to 85%.
+  - Time through the best via point within 5% of the direct search: with 8 points,
+    45 to 47% for 1 to 2 km, 89 to 98% for 2 to 4 km, 97 to 100% over 4 km; with 32
+    points 83 to 85%, 96 to 97% and 100%.
+  - Eight streets at the city's edge as landmarks give a lower bound of a median
+    0.36 of the direct cost (10th percentile 0.14, 90th 0.67). It never failed.
+  - The via cost came out more than 2% below the direct search's for 6% of trips,
+    so the direct search is not always the cheapest route, or a trip split at a
+    street can do something a whole trip cannot (such as turning back on a two-way
+    street). The cause is not known; until it is, a via figure is not a safe bound.
+  - Pruning, for 20 homes with 30 workplaces each, via points bounding from above
+    and landmarks from below: for the fastest commute, a median of 9 workplaces
+    searched (90th percentile 15), best found every time; with made-up pay
+    differences of up to a typical commute, a median of 4 (90th 7), best found for
+    19 of 20 homes. The miss comes from the via figure under the direct one above.
+    Always searching the 5 nearest as well raised the count to 7 to 14 and found
+    nothing more.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
