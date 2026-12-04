@@ -246,7 +246,7 @@ namespace SpatialDemand.Mod
         // public transport, and by car with parking where the household has one.
         // An end that is a street is a place the car is driving through, not parked at.
         internal static SetupQueueItem Item(Entity owner, Entity from, Entity to, bool car,
-            bool wantRoute = false, bool fromStreet = false, bool toStreet = false)
+            bool wantRoute = false, bool fromStreet = false, bool toStreet = false, PathfindFlags extra = 0)
         {
             var parameters = new PathfindParameters
             {
@@ -254,7 +254,7 @@ namespace SpatialDemand.Mod
                 m_WalkSpeed = 1.6666667f,
                 m_Weights = new PathfindWeights(1f, 1f, 1f, 1f),
                 m_Methods = PathMethod.Pedestrian | PathMethod.PublicTransportDay,
-                m_PathfindFlags = PathfindFlags.Stable | PathfindFlags.Simplified | (wantRoute ? 0 : PathfindFlags.IgnorePath),
+                m_PathfindFlags = PathfindFlags.Stable | PathfindFlags.Simplified | (wantRoute ? 0 : PathfindFlags.IgnorePath) | extra,
             };
             var origin = new SetupQueueTarget { m_Type = SetupTargetType.CurrentLocation, m_Methods = PathMethod.Pedestrian, m_Entity = from };
             var destination = new SetupQueueTarget { m_Type = SetupTargetType.CurrentLocation, m_Methods = PathMethod.Pedestrian, m_Entity = to };

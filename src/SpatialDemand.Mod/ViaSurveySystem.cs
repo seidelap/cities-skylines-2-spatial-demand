@@ -39,7 +39,7 @@ namespace SpatialDemand.Mod
         private const float FarEnough = 1000f, NearAnEnd = 600f;
         private const uint GiveUpFrames = 8192;
 
-        private enum Stage { Waiting, Routes, Legs, Done }
+        private enum Stage { Waiting, Routes, Legs, Checks, Done }
 
         private sealed class Trip
         {
@@ -58,9 +58,18 @@ namespace SpatialDemand.Mod
                             LandmarkToWork = Array.Empty<double>(), WorkToLandmark = Array.Empty<double>();
             // This home's cost to other trips' workplaces, by their place in the test list.
             public Dictionary<int, double> ToWorkOf = new Dictionary<int, double>();
+            // For a trip whose cheapest via came in under the direct search: that via, the
+            // direct search again without the search's guess of the way ahead, and where
+            // the car is heading at the end of the first leg and the start of the second.
+            public int BestVia = -1;
+            public PathInformation Exhaustive;
+            public bool ExhaustiveDone;
+            public PathMethod FirstLegMethods, SecondLegMethods;
+            public Entity ArriveLane, LeaveLane;
+            public float2 ArriveHeading, LeaveHeading;
         }
 
-        private enum Kind { Direct, Via, Landmark, Pair }
+        private enum Kind { Direct, Via, Landmark, Pair, Check }
 
         // Via: leg 0 home to the via, 1 via to work, 2 via to home, 3 work to via. Landmark: leg 0 landmark to home, 1 home to
         // landmark, 2 landmark to work, 3 work to landmark. Pair: from this home to the
@@ -152,7 +161,7 @@ namespace SpatialDemand.Mod
             leftFromSave.Clear();
             if (Mod.Settings == null || !Mod.Settings.ViaSurvey)
             {
-                if (stage == Stage.Routes || stage == Stage.Legs) { Finish(); stage = Stage.Waiting; }
+                if (stage == Stage.Routes || stage == Stage.Legs || stage == Stage.Checks) { Finish(); stage = Stage.Waiting; }
                 return;
             }
             uint frame = simulation.frameIndex;
@@ -177,7 +186,13 @@ namespace SpatialDemand.Mod
             Send(frame);
             if (inLine.Count > 0 || waiting.Count > 0) return;
             if (stage == Stage.Routes) Choose();
-            else { Report(frame); Finish(); stage = Stage.Done; }
+            else if (stage == Stage.Legs)
+            {
+                foreach (var t in Under())
+                    for (int leg = 0; leg < 3; leg++) inLine.Enqueue(new Ask { Trip = t, Kind = Kind.Check, Leg = leg });
+                stage = Stage.Checks;
+            }
+            else { Report(frame); ReportChecks(); Finish(); stage = Stage.Done; }
         }
 
         private void Sample()
@@ -242,13 +257,20 @@ namespace SpatialDemand.Mod
                     case Kind.Pair:
                         to = testing[ask.Index].Work;
                         break;
+                    case Kind.Check:
+                        // Leg 0: direct, searched exhaustively; 1 and 2: the two legs
+                        // through the best via, with their routes.
+                        if (ask.Leg == 1) { to = vias[trip.BestVia]; toStreet = true; }
+                        if (ask.Leg == 2) { from = vias[trip.BestVia]; fromStreet = true; }
+                        break;
                 }
                 if (!em.Exists(from) || !em.Exists(to)) continue;
                 var request = spare.Pop();
                 em.SetComponentData(request, new PathInformation { m_State = PathFlags.Pending });
                 em.GetBuffer<PathElement>(request).Clear();
                 queue.Enqueue(TravelTimeService.Item(request, from, to, true,
-                    wantRoute: ask.Kind == Kind.Direct, fromStreet: fromStreet, toStreet: toStreet));
+                    wantRoute: ask.Kind == Kind.Direct || (ask.Kind == Kind.Check && ask.Leg > 0), fromStreet: fromStreet, toStreet: toStreet,
+                    extra: ask.Kind == Kind.Check && ask.Leg == 0 ? PathfindFlags.NoHeuristics : 0));
                 ask.Frame = frame;
                 waiting[request] = ask;
                 asked++;
@@ -280,6 +302,16 @@ namespace SpatialDemand.Mod
                     (ask.Leg == 0 ? trip.LandmarkToHome : ask.Leg == 1 ? trip.HomeToLandmark : ask.Leg == 2 ? trip.LandmarkToWork : trip.WorkToLandmark)[ask.Index] = cost;
                 else if (ask.Kind == Kind.Pair)
                     trip.ToWorkOf[ask.Index] = cost;
+                else if (ask.Kind == Kind.Check)
+                {
+                    if (ask.Leg == 0) { trip.Exhaustive = route ? info : new PathInformation { m_TotalCost = float.NaN }; trip.ExhaustiveDone = true; }
+                    else if (route)
+                    {
+                        var path = em.GetBuffer<PathElement>(kv.Key, true);
+                        if (ask.Leg == 1) { trip.FirstLegMethods = info.m_Methods; if (path.Length > 0) Heading(path[path.Length - 1], out trip.ArriveLane, out trip.ArriveHeading); }
+                        else { trip.SecondLegMethods = info.m_Methods; if (path.Length > 0) Heading(path[0], out trip.LeaveLane, out trip.LeaveHeading); }
+                    }
+                }
                 else if (route)
                 {
                     trip.Direct = info;
@@ -289,6 +321,61 @@ namespace SpatialDemand.Mod
                 done.Add(kv.Key);
             }
             foreach (var e in done) { waiting.Remove(e); spare.Push(e); }
+        }
+
+        // The lane of a route's element and the way along it the route goes.
+        private void Heading(PathElement element, out Entity lane, out float2 heading)
+        {
+            var em = EntityManager;
+            lane = element.m_Target;
+            heading = float2.zero;
+            if (!em.Exists(lane) || !em.HasComponent<Game.Net.Curve>(lane)) return;
+            var curve = em.GetComponentData<Game.Net.Curve>(lane).m_Bezier;
+            float sign = element.m_TargetDelta.y >= element.m_TargetDelta.x ? 1 : -1;
+            heading = math.normalizesafe((curve.d.xz - curve.a.xz) * sign);
+        }
+
+        // Trips whose cheapest via came in more than 2% under the direct search, for the
+        // checks of why.
+        private List<Trip> Under() => testing.Where(t => t.Drove && t.Direct.m_TotalCost > 0 && t.To.Length > 0).Where(t =>
+        {
+            int best = -1; float least = float.MaxValue;
+            for (int v = 0; v < Math.Min(t.To.Length, t.From.Length); v++)
+            {
+                float c = t.To[v].x + t.From[v].x;
+                if (c < least) { least = c; best = v; }
+            }
+            t.BestVia = best;
+            return best >= 0 && least < 0.98f * t.Direct.m_TotalCost;
+        }).ToList();
+
+        private void ReportChecks()
+        {
+            var em = EntityManager;
+            var under = testing.Where(t => t.ExhaustiveDone).ToList();
+            if (under.Count == 0) { Mod.Log.Info("via-survey: no trip's via cost came in under its direct search"); return; }
+            int exhaustiveCheaper = 0, onRoute = 0, turned = 0, sameLane = 0, notCar = 0, examples = 0;
+            foreach (var t in under)
+            {
+                double sum = t.To[t.BestVia].x + t.From[t.BestVia].x;
+                bool cheaper = !float.IsNaN(t.Exhaustive.m_TotalCost) && t.Exhaustive.m_TotalCost <= sum * 1.02;
+                if (cheaper) exhaustiveCheaper++;
+                bool passes = t.Streets.Contains(vias[t.BestVia]);
+                if (passes) onRoute++;
+                float turn = math.dot(t.ArriveHeading, t.LeaveHeading);
+                bool uTurn = math.lengthsq(t.ArriveHeading) > 0 && math.lengthsq(t.LeaveHeading) > 0 && turn < -0.5f;
+                if (uTurn) turned++;
+                if (t.ArriveLane != Entity.Null && t.ArriveLane == t.LeaveLane) sameLane++;
+                bool car = (t.FirstLegMethods & (PathMethod.Road | PathMethod.MediumRoad)) != 0 && (t.SecondLegMethods & (PathMethod.Road | PathMethod.MediumRoad)) != 0;
+                if (!car) notCar++;
+                if (examples++ < 12)
+                    Mod.Log.Info($"via-survey check: {t.Distance:F0} m; direct cost {t.Direct.m_TotalCost:F0} time {t.Direct.m_Duration:F0} by {t.Direct.m_Methods}; " +
+                                 $"exhaustive cost {t.Exhaustive.m_TotalCost:F0} time {t.Exhaustive.m_Duration:F0}; via {t.BestVia} cost {t.To[t.BestVia].x:F0}+{t.From[t.BestVia].x:F0}={sum:F0} " +
+                                 $"time {t.To[t.BestVia].y + t.From[t.BestVia].y:F0} by {t.FirstLegMethods} then {t.SecondLegMethods}; on the direct route {passes}; " +
+                                 $"heading at the via {turn:F2}{(uTurn ? " (turned back)" : "")}{(t.ArriveLane == t.LeaveLane ? ", same lane" : "")}");
+            }
+            Mod.Log.Info($"via-survey checks of {under.Count} trips with the via cost more than 2% under the direct search: the exhaustive search as cheap as the via (within 2%) for {exhaustiveCheaper}; " +
+                         $"the via on the direct route for {onRoute}; the car turned back at the via for {turned} (same lane both ways {sameLane}); a leg not by car for {notCar}");
         }
 
         // The streets a route passes, away from its own two ends: a street at an end
