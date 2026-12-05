@@ -922,6 +922,29 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
     the company payout, against a benefit of up to 667.
   - In the stretch before the cap, 10 of 108 judged quit: not looked into.
 
+- **Searching only the jobs that could still win** (5 December, two runs of three
+  stretches of 16,384 frames on later Granit autosaves of 213,000 people, searches
+  let out at any hour). Stretch times swung by over 200 s within a run (421 to
+  683 s with every job searched), so the mod's own time is the better measure.
+  - With the speed curve stuck at 200 km/h (first run): about 18,000 places asked
+    for a stretch, against 690,000 to 980,000 with every job searched; about 7,150
+    searches, 2.5 places each. The mod's work was about 34 s a stretch (5 to 7% of
+    the time; travel times 9.5 s), against 54 to 72 s (8 to 17%; travel times 19 to
+    30 s). Of 1,324 jobs open to the 113 people judged, 1,174 were never searched
+    for, and 2 people needed a second search: nearly all the pruning came from the
+    scores (the reluctance to change, and the flat top of the wellbeing curve), not
+    the commute bound.
+  - The curve was stuck because a few trips came out next to no time, most likely
+    to workplaces on the home's own street; with those left out and the fifth
+    fastest taken, it read 77, 111 and 162 km/h at 1, 2 and 5 km or more (second
+    run, margin included). No job timed came out quicker than its best case (0 of
+    86).
+  - Second run: 6 workplaces with jobs open at most, about 3 jobs a person; 506 of
+    603 never searched for, and nobody needed a second search, so timing the first
+    search's places again has not run in the game yet. The mod's work was 37 to
+    46 s a stretch (6 to 8%). Of 100 job search answers judged, 57 were changed;
+    6,393 were left as given for want of a travel time.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.

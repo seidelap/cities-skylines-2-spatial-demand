@@ -488,6 +488,14 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
     which reaches all the workplaces a person compares at once and stops at about
     two hours one way, or one search a trip. A test switch lets searches out at
     any hour.
+  - One search a person searches only for jobs that could still win. A job's best
+    case is its score at the shortest commute its straight-line distance allows,
+    at the fastest trips of that length have been seen to go (the fifth fastest of
+    20 or more, plus a fifth; 200 km/h until enough are seen). The first search
+    times the job the person has and the two best best cases; a second, only where
+    some other job's best case beats the best found, times those jobs and the first
+    search's again, as far as any of them could still win, so that the choice
+    compares times of one moment.
   - A separate measurement, off by default, checks whether times through a few much
     used streets ("via points") would be close enough to direct searches.
   - It acts in two places: the answers of the game's own job search, just before the
