@@ -148,21 +148,19 @@ internal static class ExitAndJobTests
             var curve = new SpeedCurve();
             Near(36, curve.FloorUnits(2000));
             for (int i = 0; i < SpeedCurve.MinTrips; i++) curve.Add(1000, 100);   // 10 m/s at 1 km
-            for (int i = 0; i < SpeedCurve.MinPerBin; i++) curve.Add(5100, 300);  // 17 m/s at 5.1 km
+            curve.Add(5100, 300);                                                 // 17 m/s at 5.1 km
             Near(10 * SpeedCurve.Margin, curve.Speed(900));
             Near(10 * SpeedCurve.Margin, curve.Speed(4000));
             Near(17 * SpeedCurve.Margin, curve.Speed(4900));
             Near(17 * SpeedCurve.Margin, curve.Speed(20000));
             Near(SpeedCurve.Fallback, curve.Speed(100));                          // nothing seen that short
-            // A few trips timed at next to nothing do not set the speed.
-            for (int i = 0; i < SpeedCurve.Rank - 1; i++) curve.Add(1000, 0.1);
-            Near(10 * SpeedCurve.Margin, curve.Speed(900));
-            Assert.Equal(SpeedCurve.Rank - 1, (int)curve.Faster);
-            // Nor does a distance with too few trips.
-            for (int i = 0; i < SpeedCurve.MinPerBin - 1; i++) curve.Add(2100, 70);
-            Near(10 * SpeedCurve.Margin, curve.Speed(2000));
+            // A faster trip raises its distance and every longer one, up to the cap.
             curve.Add(2100, 70);
             Near(30 * SpeedCurve.Margin, curve.Speed(2000));
+            Near(30 * SpeedCurve.Margin, curve.Speed(20000));
+            curve.Add(1000, 0.1);
+            Near(SpeedCurve.Fallback, curve.Speed(900));
+            Assert.Equal(1, (int)curve.Faster);
         });
         test("the break-even commute is the longest that still beats the threshold", () =>
         {

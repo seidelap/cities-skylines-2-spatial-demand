@@ -490,8 +490,9 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
     any hour.
   - One search a person searches only for jobs that could still win. A job's best
     case is its score at the shortest commute its straight-line distance allows,
-    at the fastest trips of that length have been seen to go (the fifth fastest of
-    20 or more, plus a fifth; 200 km/h until enough are seen). The first search
+    at the fastest trips of that length or less have been seen to go (plus a
+    fifth, leaving out trips to the home's own street; 200 km/h until enough are
+    seen). The first search
     times the job the person has and the two best best cases; a second, only where
     some other job's best case beats the best found, times those jobs and the first
     search's again, as far as any of them could still win, so that the choice
