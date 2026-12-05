@@ -317,12 +317,12 @@ namespace SpatialDemand.Mod
             var key = new HomeKey { Home = homeBuilding, Car = car };
             uint frame = simulation.frameIndex;
             float cost = SearchCost(withinUnits);
-            units = null!;
             reached.TryGetValue(key, out var reach);
+            units = reach?.Units ?? new Dictionary<Entity, float>();
+            if (buildings.Count == 0) return true;
             bool Known(Entity b) => reach != null && reach.Asked.TryGetValue(b, out var a) && a.Cost >= cost * 0.999f;
             if (buildings.All(Known))
             {
-                units = reach!.Units;
                 // Answers half a day old are asked for again, each as far as before.
                 foreach (var kv in reach.Asked)
                     if (unchecked(frame - kv.Value.Frame) >= RefreshFrames) LineMany(key, kv.Key, kv.Value.Cost);
