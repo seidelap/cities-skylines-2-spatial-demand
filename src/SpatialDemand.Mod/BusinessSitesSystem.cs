@@ -50,6 +50,9 @@ namespace SpatialDemand.Mod
         private readonly uint[] lastFull = new uint[2];
         private uint lastSummary, lastNoneCommercial, lastNoneIndustrial, lastHeldCommercial, lastHeldIndustrial;
         private bool industrialStopped;
+        // Extractors are left to the game's own search, which has its own query for them:
+        // these show they still find premises while the industrial search is swapped.
+        private EntityQuery extractorsLooking, extractorPremisesFree;
 
         protected override string CapabilityName => "business-sites";
         protected override CapabilityMode RequestedMode => Mod.Settings?.BusinessSites ?? CapabilityMode.Off;
@@ -64,6 +67,11 @@ namespace SpatialDemand.Mod
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             landValue = World.GetOrCreateSystemManaged<MarketLandValueSystem>();
             RequireForUpdate(GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()));
+            extractorsLooking = GetEntityQuery(ComponentType.ReadOnly<Game.Companies.ExtractorCompany>(), ComponentType.ReadOnly<Game.Companies.CompanyData>(),
+                ComponentType.Exclude<PropertyRenter>(), ComponentType.Exclude<Game.Common.Deleted>(), ComponentType.Exclude<Game.Tools.Temp>());
+            extractorPremisesFree = GetEntityQuery(ComponentType.ReadOnly<PropertyOnMarket>(), ComponentType.ReadOnly<ExtractorProperty>(),
+                ComponentType.Exclude<Abandoned>(), ComponentType.Exclude<Game.Common.Destroyed>(), ComponentType.Exclude<Condemned>(),
+                ComponentType.Exclude<Game.Common.Deleted>(), ComponentType.Exclude<Game.Tools.Temp>());
         }
 
         // Nothing to undo: the game's own search takes over. Pending receipts are still
@@ -321,7 +329,8 @@ namespace SpatialDemand.Mod
                 turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity;
             }
             Mod.Log.Info($"business-sites status mode={Mode}: proposed {proposed}, submitted {submitted}, settled {settled}, refused {recovered}, kept out of the game's search now {market.Held.Count} ({heldEver} turned away in all); " +
-                         $"observe comparison: game agreed {agreed}, game chose differently {differed}, game had not placed {unplacedByGame}; pending {pending.Count}");
+                         $"observe comparison: game agreed {agreed}, game chose differently {differed}, game had not placed {unplacedByGame}; pending {pending.Count}; " +
+                         $"left to the game: {extractorsLooking.CalculateEntityCount()} extractor companies without premises, {extractorPremisesFree.CalculateEntityCount()} extractor premises free");
         }
     }
 
