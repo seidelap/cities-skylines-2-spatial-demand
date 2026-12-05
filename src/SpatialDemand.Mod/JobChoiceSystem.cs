@@ -259,7 +259,8 @@ namespace SpatialDemand.Mod
                              $"left alone for a change of job within the year {cooling} times, the game's moves refused for it {refused}; {changed.Count} recent changes and {lastLooked.Count} last looks remembered; " +
                              $"searched by best case: {prunedPeople} people with {prunedJobs} jobs open to them, {prunedSkipped} never searched for, a second search for {prunedSecond}; " +
                              $"{prunedTimed} jobs timed, {prunedUnder} of them quicker than their best case; in second searches {prunedMissed} first-search places not found again (their first time kept), " +
-                             $"{prunedLate} jobs left out that might have won on the new times");
+                             $"{prunedLate} jobs left out that might have won on the new times; " +
+                             $"timed again {retimed} times (in {forcedSecond} second searches made only to time them again), changed on average {(retimed > 0 ? 100 * retimeChange / retimed : 0):F1}%, by more than 10% {retimeBig} times, the choice among them changed {retimeFlip} times");
             }
         }
 
@@ -566,6 +567,11 @@ namespace SpatialDemand.Mod
         // one moment. Timed options are added to the list. False while an answer is awaited.
         private const int FirstLook = 2;
         private long prunedPeople, prunedJobs, prunedSkipped, prunedSecond, prunedTimed, prunedUnder, prunedMissed, prunedLate;
+        // How much the second search's times differ from the first's for the same places,
+        // and how often that changes the choice among them; forcedSecond counts second
+        // searches made only for this measure.
+        private long retimed, retimeBig, retimeFlip, forcedSecond;
+        private double retimeChange;
 
         private bool SearchPruned(Entity homeBuilding, float3 home, bool car, Entity workBuilding, Option? current, List<Option> candidates, List<Option> options,
             Func<Option, double, double> score, Action<Option, float> timed, double reluctance, out bool noRouteNow)
@@ -610,8 +616,13 @@ namespace SpatialDemand.Mod
                 rest.Add(i);
                 within = Math.Max(within, breakEven);
             }
-            if (rest.Count > 0)
+            bool forced = rest.Count == 0 && places.Count > 0 && (Mod.Settings?.TravelAlwaysSecondSearch ?? false);
+            if (rest.Count > 0 || forced)
             {
+                // For measuring: the first search's times and the choice they give.
+                int firstCount = options.Count, currentAt = options.FindIndex(o => o.Current);
+                var firstUnits = options.Select(o => o.CommuteUnits).ToList();
+                int firstChoice = JobChoice.Choose(options.Select(o => o.Score).ToList(), currentAt, reluctance);
                 // The second search times the first one's places again with the rest, so
                 // that every time compared comes from the same moment's traffic. It spreads
                 // as far as any of the rest could still win, and a quarter further than
@@ -623,6 +634,16 @@ namespace SpatialDemand.Mod
                 if (!travel.TryGetTogether(homeBuilding, all, car, spread, out var together)) return false;
                 if (current != null) { if (together.TryGetValue(workBuilding, out float u)) timed(current, u); else prunedMissed++; }
                 foreach (int i in timedNow.ToList()) { if (together.TryGetValue(candidates[i].Job!.Building, out float u)) timed(candidates[i], u); else prunedMissed++; }
+                for (int k = 1; k < firstCount; k++)
+                {
+                    if (!(firstUnits[k] > 0)) continue;
+                    double change = Math.Abs(options[k].CommuteUnits - firstUnits[k]) / firstUnits[k];
+                    retimed++;
+                    retimeChange += change;
+                    if (change > 0.1) retimeBig++;
+                }
+                if (JobChoice.Choose(options.Take(firstCount).Select(o => o.Score).ToList(), currentAt, reluctance) != firstChoice) retimeFlip++;
+                if (forced) forcedSecond++;
                 foreach (int i in rest)
                     if (together.TryGetValue(candidates[i].Job!.Building, out float u)) { timed(candidates[i], u); options.Add(candidates[i]); timedNow.Add(i); }
                 // Where the bar fell with the new times, a job left out might have won.
