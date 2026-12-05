@@ -413,6 +413,8 @@ namespace SpatialDemand.Mod
                     reach.Frame = frame;
                     // What this search found: the quickest result for each place.
                     var got = new Dictionary<Entity, float>();
+                    // The quickest result's route length and ways of travel, for the log.
+                    var route = new Dictionary<Entity, (float Metres, PathMethod Methods)>();
                     if (pending || gone) gaveUpMany++;
                     else
                     {
@@ -422,7 +424,11 @@ namespace SpatialDemand.Mod
                         {
                             if (r.m_Destination == Entity.Null || r.m_Distance < 0 || (r.m_State & PathFlags.Failed) != 0) continue;
                             resultsMany++;
-                            if (!got.TryGetValue(r.m_Destination, out float was) || r.m_Duration < was) got[r.m_Destination] = r.m_Duration;
+                            if (!got.TryGetValue(r.m_Destination, out float was) || r.m_Duration < was)
+                            {
+                                got[r.m_Destination] = r.m_Duration;
+                                route[r.m_Destination] = (r.m_Distance, r.m_Methods);
+                            }
                         }
                         reachedMany += got.Count;
                         // The fastest trip to each place, by its straight-line distance.
@@ -438,7 +444,9 @@ namespace SpatialDemand.Mod
                                 {
                                     var to = em.GetComponentData<Game.Objects.Transform>(g.Key).m_Position.xz;
                                     var home = asked.Key.Home; var place = g.Key; float units = g.Value;
-                                    Speeds.Add(math.distance(from, to), units, () => AboutTrip(home, from, place, to, units));
+                                    var way = route[place];
+                                    Speeds.Add(math.distance(from, to), units, () => AboutTrip(home, from, place, to, units) +
+                                        $"; route {way.Metres:F0} m ({way.Metres / Math.Max(1e-3f, units) * 3.6f:F0} km/h along it) by {way.Methods}");
                                 }
                         }
                     }
