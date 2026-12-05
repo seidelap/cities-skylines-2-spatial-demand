@@ -364,7 +364,7 @@ namespace SpatialDemand.Mod
             var rules = new LandValueRules
             {
                 StepFraction = (Mod.Settings?.LandValueStepPercent ?? 5) / 100.0,
-                Max = Mod.Settings?.LandValueMax ?? 300,
+                Max = Mod.Settings?.LandValueMax ?? 10000,
                 EmptyDaysBeforeStepDown = 2,
             };
             // What stands on each street: every building with its use, and by use the
@@ -457,10 +457,13 @@ namespace SpatialDemand.Mod
             }
             priced += businessTargets.Count;
             var nextBusinessBid = new int[4];
+            var homeLike = homeTargets.ToDictionary(t => t.Street, t => t);
+            int cleared = 0;
             foreach (var entry in streets)
             {
                 var street = entry.Value;
                 units.TryGetValue(entry.Key, out var u);
+                List<double>? streetHomeBids = null;
                 double weighted = 0, weight = 0;
                 bool someEmpty = false, emptyCounts = false;
                 if (u != null)
@@ -478,6 +481,7 @@ namespace SpatialDemand.Mod
                     // home: a street with ten homes needs ten bidders to be pulled up in full.
                     List<double>? onThisStreet = null;
                     homeBids?.TryGetValue(entry.Key, out onThisStreet);
+                    streetHomeBids = onThisStreet;
                     int nextBid = 0;
                     // Every unit pulls on the street, weighted by the rent it stands for.
                     foreach (var (building, prefab, use, n) in u.Buildings)
@@ -531,6 +535,21 @@ namespace SpatialDemand.Mod
                 }
                 street.EmptyDays = someEmpty ? street.EmptyDays + 1 : 0;
                 var (value, step, reason) = MarketLandValue.StepByPull(street.Value, weighted, weight, u?.Building ?? 0, rules);
+                // A full home street with more bidders than homes goes toward the rent its
+                // Nth highest bid would pay, N its homes: the more bid above the rent, the
+                // further it goes.
+                if (u != null && streetHomeBids != null && homeLike.TryGetValue(entry.Key, out var target))
+                {
+                    double? clearing = MarketLandValue.ClearingBid(streetHomeBids, u.Units[0]);
+                    if (clearing.HasValue)
+                    {
+                        var prefab = em.GetComponentData<PrefabRef>(target.Like).m_Prefab;
+                        double atZero = GameReads.RentPerUnit(em, prefab, 0, economy);
+                        double perValue = (GameReads.RentPerUnit(em, prefab, 1000, economy) - atZero) / 1000;
+                        double next = MarketLandValue.TowardClearing(Math.Min(rules.Max, Math.Max(rules.Min, street.Value)), target.Rent, clearing.Value * target.Rent, atZero, perValue, rules.Max);
+                        if (next > value) { value = next; step = LandValueStep.Up; reason = "toward-clearing-bid"; cleared++; }
+                    }
+                }
                 if (weight > 0) { pullSum += weighted / weight; weighed++; }
                 reasons.TryGetValue(reason, out int count); reasons[reason] = count + 1;
                 if (step == LandValueStep.Up) up++; else if (step == LandValueStep.Down) down++; else held++;
@@ -573,7 +592,7 @@ namespace SpatialDemand.Mod
                 gameSum += GameReads.LandValueOf(em, s.Key); marketSum += s.Value.Value; n2++;
             }
             Mod.Log.Info($"market-land-value check {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
-                         $"one more unit priced for {priced} uses that fill their street; average pull on {weighed} streets with units {(weighed > 0 ? pullSum / weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
+                         $"one more unit priced for {priced} uses that fill their street; {cleared} home streets stepped toward the rent their bidders would clear at; average pull on {weighed} streets with units {(weighed > 0 ? pullSum / weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
                          homeBidsText + businessText +
                          (homes != null ? $"homes valued by the game's score plus wellbeing from spare income: the typical home among {homes.Residents} residents looked at " +
                                           (homes.Typical.HasValue ? $"scores {homes.Typical.Value.Score:F0} and costs {homes.Typical.Value.Cost:F0} a day" : "is not known") +

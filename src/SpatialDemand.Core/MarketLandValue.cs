@@ -95,6 +95,23 @@ namespace SpatialDemand.Core
             return (clamped, LandValueStep.Hold, pull > 0 ? "at-the-highest" : "at-the-lowest");
         }
 
+        // The rent at which a full street's homes would go to as many bidders as it has
+        // homes: the Nth highest bid, N the number of homes. Null where fewer bid than
+        // there are homes; the street then moves by the pull of its units alone.
+        public static double? ClearingBid(IReadOnlyList<double> bidsHighestFirst, int homes) =>
+            homes > 0 && bidsHighestFirst.Count >= homes ? bidsHighestFirst[homes - 1] : (double?)null;
+
+        // The land value one check takes a street to, toward the rent of its clearing bid:
+        // half the way there, as a ratio of rents, so that it closes in on that rent without
+        // passing it, however far above the rent the bids are. The game's rent is
+        // rentAtZero + rentPerValue x land value. Never lower than the value now.
+        public static double TowardClearing(double value, double rentNow, double clearingRent, double rentAtZero, double rentPerValue, double max)
+        {
+            if (!(rentNow > 0) || !(clearingRent > rentNow) || !(rentPerValue > 0)) return value;
+            double rent = rentNow * Math.Sqrt(clearingRent / rentNow);
+            return Math.Min(max, Math.Max(value, (rent - rentAtZero) / rentPerValue));
+        }
+
         // A street has one land value and every rent on it follows, so where several
         // uses share a street the strongest sets it. The street rises while any use
         // that fills it would pay more, and it falls only when no use fills it. A use

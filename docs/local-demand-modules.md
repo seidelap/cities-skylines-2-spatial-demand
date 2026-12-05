@@ -504,6 +504,16 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
     days and at one out of work every day, at most 300 judged every 1,024 frames.
   - A change of job, or a first job, is kept for 12 days (a game year): the person
     is not looked at, and the game's search cannot move them.
+- **Popular home streets priced toward their bidders.** In a full city every
+  household bids for the one street worth most to it, and they agree: all bids
+  landed on 8 of 578 full home streets, at 10 to 113 times the rent, while each
+  street rose 5% a check at most and stopped at land value 300. A full home street
+  with more bidders than homes now goes toward the rent its Nth highest bid would
+  pay (N its homes), half the way as a ratio of rents each check, so it closes in
+  on that rent without passing it; more bidders above the rent take it further.
+  The game's rent is linear in land value, so the land value for a rent is exact.
+  The highest land value is now 10,000. Fewer bidders than homes, and every other
+  street, move by the pull of their units as before.
 - **Not built:** travel to work in the mod's own home model. The game's home search
   does count it: it searches by route from the workplace of the household's first
   worker, with each home's score as part of the cost. The mod ranks homes by score

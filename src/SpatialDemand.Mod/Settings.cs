@@ -53,7 +53,7 @@ namespace SpatialDemand.Mod
         [SettingsUISlider(min = 1, max = 20, step = 1)]
         public int LandValueStepPercent { get; set; }
         [SettingsUISection(AdvancedSection, LandValueGroup)]
-        [SettingsUISlider(min = 50, max = 1000, step = 10)]
+        [SettingsUISlider(min = 50, max = 20000, step = 50)]
         public int LandValueMax { get; set; }
         [SettingsUISection(AdvancedSection, LandValueGroup)]
         [SettingsUISlider(min = 1, max = 16, step = 1)]
@@ -141,7 +141,7 @@ namespace SpatialDemand.Mod
             BusinessPlacementsPerPass = 4;
             MarketLandValue = CapabilityMode.Off;
             LandValueStepPercent = 5;
-            LandValueMax = 300;
+            LandValueMax = 10000;
             LandValueChecksPerDay = 1;
             RankingWeight = 1f;
             Construction = CapabilityMode.Off;
