@@ -258,7 +258,8 @@ namespace SpatialDemand.Mod
                              $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times; " +
                              $"left alone for a change of job within the year {cooling} times, the game's moves refused for it {refused}; {changed.Count} recent changes and {lastLooked.Count} last looks remembered; " +
                              $"searched by best case: {prunedPeople} people with {prunedJobs} jobs open to them, {prunedSkipped} never searched for, a second search for {prunedSecond}; " +
-                             $"{prunedTimed} jobs timed, {prunedUnder} of them quicker than their best case");
+                             $"{prunedTimed} jobs timed, {prunedUnder} of them quicker than their best case; in second searches {prunedMissed} first-search places not found again (their first time kept), " +
+                             $"{prunedLate} jobs left out that might have won on the new times");
             }
         }
 
@@ -560,10 +561,11 @@ namespace SpatialDemand.Mod
         // of that length have been seen to go. The first search times the job the person
         // has and the two jobs with the best best cases. A job whose best case cannot beat
         // the best found is never searched for; the rest are searched for together, only
-        // as far as the longest commute at which any of them could still win. Timed
-        // options are added to the list. False while an answer is awaited.
+        // as far as the longest commute at which any of them could still win, and that
+        // search times the first one's places again, so that the choice compares times of
+        // one moment. Timed options are added to the list. False while an answer is awaited.
         private const int FirstLook = 2;
-        private long prunedPeople, prunedJobs, prunedSkipped, prunedSecond, prunedTimed, prunedUnder;
+        private long prunedPeople, prunedJobs, prunedSkipped, prunedSecond, prunedTimed, prunedUnder, prunedMissed, prunedLate;
 
         private bool SearchPruned(Entity homeBuilding, float3 home, bool car, Entity workBuilding, Option? current, List<Option> candidates, List<Option> options,
             Func<Option, double, double> score, Action<Option, float> timed, double reluctance, out bool noRouteNow)
@@ -610,9 +612,22 @@ namespace SpatialDemand.Mod
             }
             if (rest.Count > 0)
             {
-                if (!travel.TryGetMany(homeBuilding, rest.Select(i => candidates[i].Job!.Building).ToList(), car, (float)within, out reach)) return false;
+                // The second search times the first one's places again with the rest, so
+                // that every time compared comes from the same moment's traffic. It spreads
+                // as far as any of the rest could still win, and a quarter further than
+                // the first search's furthest place.
+                double furthest = Math.Max(current?.CommuteUnits ?? 0, timedNow.Select(i => (double)candidates[i].CommuteUnits).DefaultIfEmpty(0).Max());
+                float spread = (float)Math.Min(TravelTimeService.MaxUnits, Math.Max(within, furthest * 1.25));
+                var all = new HashSet<Entity>(places);
+                foreach (int i in rest) all.Add(candidates[i].Job!.Building);
+                if (!travel.TryGetTogether(homeBuilding, all, car, spread, out var together)) return false;
+                if (current != null) { if (together.TryGetValue(workBuilding, out float u)) timed(current, u); else prunedMissed++; }
+                foreach (int i in timedNow.ToList()) { if (together.TryGetValue(candidates[i].Job!.Building, out float u)) timed(candidates[i], u); else prunedMissed++; }
                 foreach (int i in rest)
-                    if (reach.TryGetValue(candidates[i].Job!.Building, out float u)) { timed(candidates[i], u); options.Add(candidates[i]); timedNow.Add(i); }
+                    if (together.TryGetValue(candidates[i].Job!.Building, out float u)) { timed(candidates[i], u); options.Add(candidates[i]); timedNow.Add(i); }
+                // Where the bar fell with the new times, a job left out might have won.
+                double after = JobChoice.Threshold(options.Select(o => o.Score).ToList(), options.FindIndex(o => o.Current), reluctance);
+                foreach (int i in order) if (!first.Contains(i) && !rest.Contains(i) && bestCase[i] > after) prunedLate++;
             }
             prunedPeople++;
             prunedJobs += n;
