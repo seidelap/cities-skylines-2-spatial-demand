@@ -137,5 +137,33 @@ internal static class ExitAndJobTests
             Assert.Equal(0, JobChoice.Choose(new[] { 5.0, 5.5, 5.9 }, 0, 1));
             Assert.Equal(1, JobChoice.Choose(new[] { double.NaN, 3.0 }, -1, 1));
         });
+        test("the score to beat is the current one's with the reluctance, or the best other one's", () =>
+        {
+            Near(6, JobChoice.Threshold(new[] { 5.0, 4.0 }, 0, 1));
+            Near(7, JobChoice.Threshold(new[] { 5.0, 7.0 }, 0, 1));
+            Near(3, JobChoice.Threshold(new[] { double.NaN, 3.0 }, -1, 1));
+        });
+        test("the fastest speed by distance: 200 km/h until enough trips, then the top seen up to a bin longer", () =>
+        {
+            var curve = new SpeedCurve();
+            Near(36, curve.FloorUnits(2000));
+            for (int i = 0; i < SpeedCurve.MinTrips; i++) curve.Add(1000, 100);   // 10 m/s at 1 km
+            curve.Add(5100, 300);                                                // 17 m/s at 5.1 km
+            Near(10 * SpeedCurve.Margin, curve.Speed(900));
+            Near(10 * SpeedCurve.Margin, curve.Speed(4000));
+            Near(17 * SpeedCurve.Margin, curve.Speed(4900));
+            Near(17 * SpeedCurve.Margin, curve.Speed(20000));
+            Near(SpeedCurve.Fallback, curve.Speed(100));                          // nothing seen that short
+            curve.Add(400, 1);                                                   // faster than 200 km/h: capped
+            Near(SpeedCurve.Fallback, curve.Speed(400));
+        });
+        test("the break-even commute is the longest that still beats the threshold", () =>
+        {
+            Func<double, double> score = u => 10 - u / 100;
+            Assert.True(Math.Abs(JobChoice.BreakEven(score, 8, 0, 1000) - 200) <= 0.5);
+            Assert.True(JobChoice.BreakEven(score, 8, 0, 1000) >= 200);
+            Near(150, JobChoice.BreakEven(score, 5, 0, 150));
+            Assert.True(double.IsNaN(JobChoice.BreakEven(score, 10, 0, 1000)));
+        });
     }
 }

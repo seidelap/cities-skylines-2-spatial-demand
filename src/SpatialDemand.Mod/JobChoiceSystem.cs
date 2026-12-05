@@ -256,7 +256,9 @@ namespace SpatialDemand.Mod
                 Mod.Log.Info($"job-choice status mode={Mode}: looked at {looked} people; moved {moved}, quit {quit}; would have moved {wouldMove}, would have quit {wouldQuit}; stayed {stayed}; " +
                              $"the game's job search answers judged {searchJudged}, changed {searchChanged}, left as given for want of a travel time {searchLeft}; " +
                              $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times; " +
-                             $"left alone for a change of job within the year {cooling} times, the game's moves refused for it {refused}; {changed.Count} recent changes and {lastLooked.Count} last looks remembered");
+                             $"left alone for a change of job within the year {cooling} times, the game's moves refused for it {refused}; {changed.Count} recent changes and {lastLooked.Count} last looks remembered; " +
+                             $"searched by best case: {prunedPeople} people with {prunedJobs} jobs open to them, {prunedSkipped} never searched for, a second search for {prunedSecond}; " +
+                             $"{prunedTimed} jobs timed, {prunedUnder} of them quicker than their best case");
             }
         }
 
@@ -445,77 +447,80 @@ namespace SpatialDemand.Mod
                 if (g != null && !considered.Contains(g)) considered.Add(g);
             }
             var workBuilding = working && em.HasComponent<PropertyRenter>(worker.m_Workplace) ? em.GetComponentData<PropertyRenter>(worker.m_Workplace).m_Property : worker.m_Workplace;
-            // One search a person: every trip of theirs from the one answer.
-            Dictionary<Entity, float>? reach = null;
-            if ((Mod.Settings?.TravelSearch ?? TravelSearchMode.OnePerPerson) == TravelSearchMode.OnePerPerson)
+
+            // The game's own wellbeing curve, without the limits the game puts on the
+            // result, and where the curve is flat a little for more spare money.
+            double Score(Option o, double units)
             {
-                var places = considered.Select(v => v.Building).ToList();
-                if (working) places.Add(workBuilding);
-                if (!travel.TryGetMany(homeBuilding, places, car, out var found)) { waiting = true; return null; }
-                reach = found;
+                var money = new JobOption { NetPay = o.Money.NetPay, HourlyPay = o.Money.HourlyPay, CommuteHours = JobChoice.CommuteHours(units) };
+                double spare = JobChoice.Spare(money, other, homeCost, members.Length, share);
+                return adapter.ConsumptionWellbeing(spare) + JobChoice.SpareTieBreak * spare;
             }
-            bool Trip(Entity building, out float units, out bool noRoute)
+            void Timed(Option o, float units)
             {
-                if (reach == null) return travel.TryGet(homeBuilding, building, car, out units, out noRoute);
-                noRoute = !reach.TryGetValue(building, out units);
-                return true;
+                o.CommuteUnits = units;
+                o.Money.CommuteHours = JobChoice.CommuteHours(units);
+                o.Score = Score(o, units);
             }
 
             var options = new List<Option>();
             var notWorking = new Option { Current = !working, Money = new JobOption { NetPay = notWorkingPay } };
+            notWorking.Score = Score(notWorking, 0);
             options.Add(notWorking);
+            Option? current = null;
             if (working)
             {
-                var current = new Option { Current = true, Level = worker.m_Level, CommuteUnits = worker.m_LastCommuteTime };
                 double payout = !currentCityService && em.HasBuffer<Employee>(worker.m_Workplace)
                     ? Payout(worker.m_Workplace, em.GetBuffer<Employee>(worker.m_Workplace, true).Length) : 0;
                 double premium = premiums && localWages!.Premiums.TryGetValue(worker.m_Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(worker.m_Level), p) - economy.GetWage(worker.m_Level) : 0;
-                // By the same route search as every other job, never the commute the game
-                // measured, so that the comparison is like for like. Where the search finds
-                // no route to the job a person has, they are left as they are.
-                if (!Trip(workBuilding, out float trip, out bool noRouteNow)) waiting = true;
-                else if (noRouteNow) return null;
-                double commute = trip;
-                current.CommuteUnits = (float)commute;
-                current.Money = new JobOption
+                current = new Option
                 {
-                    NetPay = ownNow + payout + premium,
-                    CommuteHours = JobChoice.CommuteHours(commute),
-                    HourlyPay = HourlyPay(worker.m_Level, currentCityService, economy),
+                    Current = true, Level = worker.m_Level, CommuteUnits = worker.m_LastCommuteTime,
+                    Money = new JobOption { NetPay = ownNow + payout + premium, HourlyPay = HourlyPay(worker.m_Level, currentCityService, economy) },
                 };
-                options.Add(current);
             }
+            var candidates = new List<Option>();
             foreach (var v in considered)
             {
                 int level = v.Free.GetBestFor(education);
                 if (level < 0) continue;
                 double premium = premiums && !v.CityService && localWages!.Premiums.TryGetValue(v.Workplace, out var p)
                     ? LocalWage.DailyAmount(economy.GetWage(level), p) - economy.GetWage(level) : 0;
-                if (!Trip(v.Building, out float units, out bool noRoute)) { waiting = true; continue; }
-                if (noRoute) continue;
-                options.Add(new Option
+                candidates.Add(new Option
                 {
-                    Job = v, Level = level, CommuteUnits = units,
-                    Money = new JobOption
-                    {
-                        NetPay = NetWage(level, v.CityService, economy, rates) + premium + v.PayoutPerWorker,
-                        CommuteHours = JobChoice.CommuteHours(units),
-                        HourlyPay = HourlyPay(level, v.CityService, economy),
-                    },
+                    Job = v, Level = level,
+                    Money = new JobOption { NetPay = NetWage(level, v.CityService, economy, rates) + premium + v.PayoutPerWorker, HourlyPay = HourlyPay(level, v.CityService, economy) },
                 });
             }
-            // Every trip is asked for before giving up, so that they are all on their way.
-            if (waiting) return null;
-            var scores = new List<double>(options.Count);
-            foreach (var o in options)
+
+            if ((Mod.Settings?.TravelSearch ?? TravelSearchMode.OnePerPerson) == TravelSearchMode.OnePerPerson)
             {
-                // The game's own wellbeing curve, without the limits the game puts on the
-                // result, and where the curve is flat a little for more spare money.
-                double spare = JobChoice.Spare(o.Money, other, homeCost, members.Length, share);
-                o.Score = adapter.ConsumptionWellbeing(spare) + JobChoice.SpareTieBreak * spare;
-                scores.Add(o.Score);
+                if (!SearchPruned(homeBuilding, home, car, workBuilding, current, candidates, options, Score, Timed, working ? Reluctance : 0, out bool noRouteNow)) { waiting = true; return null; }
+                if (noRouteNow) return null;
             }
+            else
+            {
+                // By the same route search as every other job, never the commute the game
+                // measured, so that the comparison is like for like. Where the search finds
+                // no route to the job a person has, they are left as they are.
+                if (current != null)
+                {
+                    if (!travel.TryGet(homeBuilding, workBuilding, car, out float trip, out bool noRouteNow)) waiting = true;
+                    else if (noRouteNow) return null;
+                    else { Timed(current, trip); options.Add(current); }
+                }
+                foreach (var c in candidates)
+                {
+                    if (!travel.TryGet(homeBuilding, c.Job!.Building, car, out float units, out bool noRoute)) { waiting = true; continue; }
+                    if (noRoute) continue;
+                    Timed(c, units);
+                    options.Add(c);
+                }
+                // Every trip is asked for before giving up, so that they are all on their way.
+                if (waiting) return null;
+            }
+            var scores = options.Select(o => o.Score).ToList();
             int currentIndex = options.FindIndex(o => o.Current);
             // Someone out of work gives nothing up by taking a job.
             int chosen = JobChoice.Choose(scores, currentIndex, working ? Reluctance : 0);
@@ -548,6 +553,75 @@ namespace SpatialDemand.Mod
             changed[citizen] = new Change { Frame = simulation.frameIndex, To = pick.Job!.Workplace };
             moved++;
             return pick;
+        }
+
+        // One search a person, in two steps. Each job's best case is its score with the
+        // shortest commute its straight-line distance allows, at the fastest speed trips
+        // of that length have been seen to go. The first search times the job the person
+        // has and the two jobs with the best best cases. A job whose best case cannot beat
+        // the best found is never searched for; the rest are searched for together, only
+        // as far as the longest commute at which any of them could still win. Timed
+        // options are added to the list. False while an answer is awaited.
+        private const int FirstLook = 2;
+        private long prunedPeople, prunedJobs, prunedSkipped, prunedSecond, prunedTimed, prunedUnder;
+
+        private bool SearchPruned(Entity homeBuilding, float3 home, bool car, Entity workBuilding, Option? current, List<Option> candidates, List<Option> options,
+            Func<Option, double, double> score, Action<Option, float> timed, double reluctance, out bool noRouteNow)
+        {
+            noRouteNow = false;
+            int n = candidates.Count;
+            var floor = new float[n];
+            var bestCase = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                floor[i] = (float)travel.Speeds.FloorUnits(math.distance(home.xz, candidates[i].Job!.Position.xz));
+                bestCase[i] = score(candidates[i], floor[i]);
+            }
+            var order = Enumerable.Range(0, n).OrderByDescending(i => bestCase[i]).ToList();
+            // Not working is always an option, so nothing that scores below it is chosen.
+            double floorBar = options[0].Score;
+            var first = order.Where(i => bestCase[i] > floorBar).Take(FirstLook).ToList();
+            var places = first.Select(i => candidates[i].Job!.Building).ToList();
+            if (current != null) places.Add(workBuilding);
+            if (!travel.TryGetMany(homeBuilding, places, car, TravelTimeService.MaxUnits, out var reach)) return false;
+            var timedNow = new List<int>();
+            if (current != null)
+            {
+                // Where the search finds no route to the job a person has, they are left as they are.
+                if (!reach.TryGetValue(workBuilding, out float now)) { noRouteNow = true; return true; }
+                timed(current, now);
+                options.Add(current);
+            }
+            foreach (int i in first)
+                if (reach.TryGetValue(candidates[i].Job!.Building, out float u)) { timed(candidates[i], u); options.Add(candidates[i]); timedNow.Add(i); }
+
+            // The score to beat now, and the jobs that could still beat it.
+            double bar = JobChoice.Threshold(options.Select(o => o.Score).ToList(), options.FindIndex(o => o.Current), reluctance);
+            var rest = new List<int>();
+            double within = 0;
+            foreach (int i in order)
+            {
+                if (first.Contains(i) || !(bestCase[i] > bar)) continue;
+                var c = candidates[i];
+                double breakEven = JobChoice.BreakEven(u => score(c, u), bar, floor[i], TravelTimeService.MaxUnits);
+                if (double.IsNaN(breakEven)) continue;
+                rest.Add(i);
+                within = Math.Max(within, breakEven);
+            }
+            if (rest.Count > 0)
+            {
+                if (!travel.TryGetMany(homeBuilding, rest.Select(i => candidates[i].Job!.Building).ToList(), car, (float)within, out reach)) return false;
+                foreach (int i in rest)
+                    if (reach.TryGetValue(candidates[i].Job!.Building, out float u)) { timed(candidates[i], u); options.Add(candidates[i]); timedNow.Add(i); }
+            }
+            prunedPeople++;
+            prunedJobs += n;
+            prunedSkipped += n - first.Count - rest.Count;
+            if (rest.Count > 0) prunedSecond++;
+            prunedTimed += timedNow.Count;
+            // How often the best case was not a best case after all.
+            foreach (int i in timedNow) if (candidates[i].CommuteUnits < floor[i] * 0.999f) prunedUnder++;
+            return true;
         }
 
         private void Quit(Entity citizen)

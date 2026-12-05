@@ -148,5 +148,31 @@ namespace SpatialDemand.Core
             }
             return best;
         }
+
+        // The score another option has to beat to be chosen: the current one's with the
+        // reluctance to change, or the best other one's, whichever is more.
+        public static double Threshold(IReadOnlyList<double> scores, int current, double reluctance)
+        {
+            double top = current >= 0 && current < scores.Count && !double.IsNaN(scores[current]) ? scores[current] + Math.Max(0, reluctance) : double.NegativeInfinity;
+            for (int i = 0; i < scores.Count; i++)
+                if (i != current && !double.IsNaN(scores[i]) && scores[i] > top) top = scores[i];
+            return top;
+        }
+
+        // The longest commute, in units, at which an option still scores above the
+        // threshold, given its score falls as the commute grows; searched between the
+        // shortest it can be and the longest searched for. NaN where it cannot beat the
+        // threshold at all. A route found within this time is all a search has to find.
+        public static double BreakEven(Func<double, double> scoreAtUnits, double threshold, double low, double high)
+        {
+            if (!(scoreAtUnits(low) > threshold)) return double.NaN;
+            if (high <= low || scoreAtUnits(high) > threshold) return Math.Max(low, high);
+            for (int i = 0; i < 40 && high - low > 0.5; i++)
+            {
+                double mid = (low + high) / 2;
+                if (scoreAtUnits(mid) > threshold) low = mid; else high = mid;
+            }
+            return high;
+        }
     }
 }
