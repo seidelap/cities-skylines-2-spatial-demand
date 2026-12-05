@@ -944,6 +944,21 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
     search's places again has not run in the game yet. The mod's work was 37 to
     46 s a stretch (6 to 8%). Of 100 job search answers judged, 57 were changed;
     6,393 were left as given for want of a travel time.
+  - Timing the first search's places again (a third run of about 55 minutes, a
+    second search forced for every judged person): only 2 second searches came
+    back, re-timing 5 places, with no time changed (0.0%) and no choice changed.
+    Too few to judge: only 17 or 18 jobs were timed in the run, while 27,000 to
+    37,000 people waited for travel times.
+  - The curve kept as exact steps (a trip kept where it was faster than every
+    shorter one) read 160, 160 and 192 km/h at 1, 2 and 5 km, then 88 to 92, 99 and
+    187 km/h from 16,010 trips in 11 steps; none faster than 200 km/h.
+  - Why the curve climbs so fast: every step was a car trip by road, and the
+    straight line between the street fronts was within 1 to 3% of that between the
+    buildings, so it is not the length of the home or workplace street. The routes
+    ran 1.5 to 2 times the straight line and the game timed them at 140 to 210 km/h
+    along the road; the fastest, 3,076 m apart, took a 4,156 m route in 71 units.
+    The curve was then replaced by the highest speed limit of any road or track in
+    the city, plus a fifth.
 
 ## For every capability that is added
 
