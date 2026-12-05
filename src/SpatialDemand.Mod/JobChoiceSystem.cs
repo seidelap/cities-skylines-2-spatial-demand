@@ -216,7 +216,15 @@ namespace SpatialDemand.Mod
             return c.Average / 8.0 / Math.Max(1, staffAfter);
         }
 
-        protected override void ForgetCity() { cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; cash.Clear(); lastLooked.Clear(); changed.Clear(); lastCashFrame = uint.MaxValue; }
+        protected override void ForgetCity()
+        {
+            cursor = 0; vacancies.Clear(); vacanciesFrame = uint.MaxValue; cash.Clear(); lastLooked.Clear(); changed.Clear(); lastCashFrame = uint.MaxValue;
+            // The status line counts from the load of the city it is about.
+            cooling = refused = waited = searchLeft = searchHeld = 0;
+            looked = moved = quit = wouldMove = wouldQuit = stayed = searchJudged = searchChanged = 0;
+            prunedPeople = prunedJobs = prunedSkipped = prunedSecond = prunedTimed = prunedUnder = prunedMissed = prunedLate = 0;
+            retimed = retimeBig = retimeFlip = forcedSecond = 0;
+        }
         protected override void SwitchedOff() => ForgetCity();
         public override void Release() { }
         public override void Maintain() { }

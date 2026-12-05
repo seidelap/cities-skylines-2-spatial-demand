@@ -77,7 +77,8 @@ namespace SpatialDemand.Mod
         // Nothing to undo: the game's own search takes over. Pending receipts are still
         // checked by Maintain.
         public override void Release() { ReleaseHeld("the capability left Apply"); market.SkipIdleIndustry(CapabilityName, false); }
-        protected override void ForgetCity() { idle[0] = idle[1] = false; pending.Clear(); market.Held.Clear(); turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity; }
+        protected override void ForgetCity() { idle[0] = idle[1] = false; pending.Clear(); market.Held.Clear(); turnedAway.Clear(); nearest = ""; nearestLeft = double.NegativeInfinity;
+            proposed = submitted = settled = recovered = agreed = differed = unplacedByGame = heldEver = 0; }
 
         // Waiting only makes sense while rents can fall to meet the company: while
         // market land value is acting, not merely set to.

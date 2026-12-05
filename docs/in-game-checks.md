@@ -959,6 +959,52 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
     along the road; the fastest, 3,076 m apart, took a 4,156 m route in 71 units.
     The curve was then replaced by the highest speed limit of any road or track in
     the city, plus a fifth.
+  - The highest speed limit (three runs on the same Granit copy, rush-hour searches
+    only): first 1,000 km/h, from lanes for aircraft; with only lanes cars may use,
+    400 km/h on the game's "Highway Drive Lane 4", and 320 km/h on tracks. No job
+    timed came out quicker than its best case (0 of 87, 94 and 54). The bound is
+    loose: the game timed car routes at 210 km/h at most.
+  - Holding the game's answers for everyone without travel times: 51,611 held in
+    50 minutes against 55 judged, and workplaces with jobs open rose from 7 to 621.
+    Searches run only in the two game hours before the day shift: one rush hour
+    searched for about 2,900 homes, and the line then grew from 2,744 to 6,732.
+    Holding only people in work, the next run held none, 2,300 to 5,800 answers a
+    stretch were left as given, and 1 to 3 workplaces had jobs open.
+
+- **Hot home streets priced toward their bidders** (the same day, Granit, land
+  value checked 4 and then 16 times a day for the test). A full home street with at
+  least as many bids as homes went half the way, as a ratio of rents, toward the
+  rent of its Nth highest bid.
+  - At the first check 7 of 1,454 full home streets had bids, all 7 stepped toward
+    their bidders, and the one with most (1 home) went to land value 725.
+  - Over the next four checks the bids spread to 9, 14, 13 and 14 streets. The
+    street with most bids was a different one at each check (36, 1, 8 and 14
+    homes), at land values of 622 to 1,042. No street stepped up came back down.
+  - Bids stayed far above rents: from 1.6 to 88 times the rent, the middle one 16
+    to 19 times, so prices have a long way to rise before bidders spread widely.
+    How far, and whether residents can then stay, was not seen in an hour.
+- **Extractors** (the same runs, business sites on Apply and the industrial search
+  swapped): 9 extractor companies without premises and no extractor premises free
+  at every summary, so the swap leaves the game's own extractor search working.
+- **Company entry at scale** (business sites Off, so that only the game's own search
+  and company entry fill premises; 50 minutes on Granit): company exit moved 7 shops
+  out, mostly recreation shops losing 23,000 to 89,000 a day where the best type
+  would keep 260,000 to 540,000, and the game's search filled their premises within
+  minutes. At most 3 premises were free at a time and none stood empty the quarter
+  day company entry waits for, so it made no call: in a busy city it has nothing to
+  do.
+- **A second and third load in one session** (1.7.0f1): Granit, then Pittston from
+  the pause menu, then Pittston's own autosave. Before each load all seven
+  capabilities that keep a record of the city cleared it; Pittston, saved before
+  the mod saved its records, started from first sight (123 streets), and its
+  autosave read back 123 streets, 182 home seekers, 17 companies' rolling year and
+  65 recent job changes. No errors. A fault found: the status lines' counts ran on
+  from the city before (job choice reported 320 people looked at in a town of 234);
+  every capability now starts its counts again at a load. Compiled, not yet run.
+- **Factory and office proposals were not tested at scale:** Granit has no free
+  zoned lots (construction judged nothing with the demand bars ignored), and over
+  the remote desktop the bulldozer twice aimed at the cargo harbour instead of the
+  office chosen, so nothing was demolished.
 
 ## For every capability that is added
 

@@ -77,6 +77,7 @@ namespace SpatialDemand.Mod
         {
             rolling.Clear(); belowSince.Clear();
             lastRollFrame = uint.MaxValue; lastCheck = uint.MaxValue;
+            exits = wouldExit = judged = unjudged = belowNow = 0;
         }
         protected override void SwitchedOff() => ForgetCity();
 

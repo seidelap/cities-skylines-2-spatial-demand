@@ -173,6 +173,8 @@ namespace SpatialDemand.Mod
             FastestLimit = 0;
             known.Clear(); waiting.Clear(); busy.Clear(); inLine.Clear(); leftFromSave.Clear(); spare.Clear(); made = false;
             reached.Clear(); wantedMany.Clear(); lineMany.Clear(); waitingMany.Clear(); spareMany.Clear(); madeMany = false;
+            askedMany = answeredMany = placesMany = resultsMany = reachedMany = gaveUpMany = waitFramesMany = 0;
+            asked = answered = none = gaveUp = waitFrames = 0;
         }
 
         public void SetDefaults(Context context) => leftFromSave.Clear();

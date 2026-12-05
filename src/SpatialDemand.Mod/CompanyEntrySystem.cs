@@ -74,6 +74,7 @@ namespace SpatialDemand.Mod
         protected override void ForgetCity()
         {
             vacantSince.Clear(); lastCalled.Clear(); pending.Clear(); recentEntries.Clear();
+            calls = created = settled = refused = 0;
         }
 
         // The timers go; receipts still awaited and the day's count of entries stay.

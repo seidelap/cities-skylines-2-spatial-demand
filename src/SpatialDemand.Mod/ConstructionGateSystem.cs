@@ -49,7 +49,7 @@ namespace SpatialDemand.Mod
             World.GetExistingSystemManaged<ConstructionBypassSystem>()?.Restore();
         }
 
-        protected override void ForgetCity() { ForcedBatch = false; }
+        protected override void ForgetCity() { ForcedBatch = false; judged = built = rejected = 0; }
 
         // The spawner's proposals are created at the end of the frame it ran in, so a
         // batch made past the demand bars is in front of this update or was never made.
