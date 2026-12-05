@@ -313,7 +313,7 @@ namespace SpatialDemand.Mod
                     Mod.Log.Info($"travel times, one search a person: {reached.Count} homes known; asked the game {askedMany} times for {placesMany} places in all, answered {answeredMany} " +
                                  $"with {resultsMany} results ({reachedMany} places reached), gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
                                  $"{waitingMany.Count} waiting, {lineMany.Count} homes in line; fastest taken (km/h) at 1, 2, 5, 10, 20 km: " +
-                                 string.Join(", ", new[] { 1000, 2000, 5000, 10000, 20000 }.Select(m => (Speeds.Speed(m) * 3.6).ToString("F0"))) + $" from {Speeds.Trips} trips ({Speeds.Faster} of them faster than 200 km/h)");
+                                 string.Join(", ", new[] { 1000, 2000, 5000, 10000, 20000 }.Select(m => (Speeds.Speed(m) * 3.6).ToString("F0"))) + $" from {Speeds.Trips} trips ({Speeds.Faster} of them faster than 200 km/h), {Speeds.Steps} steps");
                 foreach (var old in known.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) known.Remove(old);
                 Mod.Log.Info($"travel times (time of day {time.normalizedTime * 24:F1} h{(Rush ? ", rush" : "")}): {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
                              $"an answer took {(answered > 0 ? waitFrames / (double)answered : 0):F0} frames on average; {waiting.Count} waiting, {inLine.Count} in line");
