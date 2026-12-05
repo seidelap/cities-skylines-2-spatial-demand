@@ -313,9 +313,12 @@ namespace SpatialDemand.Mod
                 if (waiting)
                 {
                     // The commute times are not in yet. Under Apply a move the game would
-                    // make is held: the game's search ends with no job, the person searches
-                    // again later, and the sweep decides once the times are in.
-                    if (apply && path.m_Destination != Entity.Null && path.m_Destination != now)
+                    // make for someone in work is held: the game's search ends with no
+                    // change, they keep their job and search again later, and the sweep
+                    // decides once the times are in. Someone out of work takes the job the
+                    // game found: holding them would leave them out of work until the
+                    // next morning's searches, and the city's jobs empty.
+                    if (apply && now != Entity.Null && path.m_Destination != Entity.Null && path.m_Destination != now)
                     {
                         searchHeld++;
                         path.m_Destination = Entity.Null;

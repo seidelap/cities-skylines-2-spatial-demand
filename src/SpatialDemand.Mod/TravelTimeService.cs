@@ -124,6 +124,7 @@ namespace SpatialDemand.Mod
         // links. Lanes for aircraft and boats only are left out (a runway's is 1,000 km/h).
         public double FastestLimit { get; private set; }
         private double fastestRoad, fastestTrack;
+        private string fastestRoadPrefab = "";
         public double FloorUnits(double metres)
         {
             if (!(FastestLimit > 0)) ReadFastestLimit();
@@ -324,7 +325,7 @@ namespace SpatialDemand.Mod
                 if (askedMany > 0)
                     Mod.Log.Info($"travel times, one search a person: {reached.Count} homes known; asked the game {askedMany} times for {placesMany} places in all, answered {answeredMany} " +
                                  $"with {resultsMany} results ({reachedMany} places reached), gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
-                                 $"{waitingMany.Count} waiting, {lineMany.Count} homes in line; top speed limit {FastestLimit * 3.6:F0} km/h (roads {fastestRoad * 3.6:F0}, tracks {fastestTrack * 3.6:F0})");
+                                 $"{waitingMany.Count} waiting, {lineMany.Count} homes in line; top speed limit {FastestLimit * 3.6:F0} km/h (roads {fastestRoad * 3.6:F0} on {fastestRoadPrefab}, tracks {fastestTrack * 3.6:F0})");
                 ReadFastestLimit();
                 foreach (var old in known.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) known.Remove(old);
                 Mod.Log.Info($"travel times (time of day {time.normalizedTime * 24:F1} h{(Rush ? ", rush" : "")}): {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
@@ -522,6 +523,7 @@ namespace SpatialDemand.Mod
             float road = 0, track = 0;
             var em = EntityManager;
             var forCars = new Dictionary<Entity, bool>();
+            Entity top = Entity.Null;
             using (var lanes = carLanes.ToComponentDataArray<Game.Net.CarLane>(Allocator.Temp))
             using (var prefabs = carLanes.ToComponentDataArray<PrefabRef>(Allocator.Temp))
                 for (int i = 0; i < lanes.Length; i++)
@@ -529,11 +531,12 @@ namespace SpatialDemand.Mod
                     var prefab = prefabs[i].m_Prefab;
                     if (!forCars.TryGetValue(prefab, out bool cars))
                         forCars[prefab] = cars = em.HasComponent<CarLaneData>(prefab) && (em.GetComponentData<CarLaneData>(prefab).m_RoadTypes & Game.Net.RoadTypes.Car) != 0;
-                    if (cars) road = math.max(road, lanes[i].m_SpeedLimit);
+                    if (cars && lanes[i].m_SpeedLimit > road) { road = lanes[i].m_SpeedLimit; top = prefab; }
                 }
             using (var lanes = trackLanes.ToComponentDataArray<Game.Net.TrackLane>(Allocator.Temp))
                 foreach (var l in lanes) track = math.max(track, l.m_SpeedLimit);
             fastestRoad = road; fastestTrack = track;
+            fastestRoadPrefab = top != Entity.Null && World.GetOrCreateSystemManaged<PrefabSystem>().TryGetPrefab(top, out PrefabBase p) ? p.name : "?";
             FastestLimit = math.max(road, track);
         }
 

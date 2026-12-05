@@ -499,9 +499,11 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
   - A separate measurement, off by default, checks whether times through a few much
     used streets ("via points") would be close enough to direct searches.
   - It acts in two places: the answers of the game's own job search, just before the
-    game hires on them (a move whose commute times are not in yet is held under
-    Apply, and the sweep decides once they are), and a sweep that looks at a person in work every three game
-    days and at one out of work every day, at most 300 judged every 1,024 frames.
+    game hires on them (under Apply, a move for someone in work whose commute
+    times are not in yet is held, and the sweep decides once they are; someone out
+    of work takes the game's job), and a sweep that looks at a person in work every
+    three game days and at one out of work every day, at most 300 judged every 1,024
+    frames.
   - A change of job, or a first job, is kept for 12 days (a game year): the person
     is not looked at, and the game's search cannot move them.
 - **Popular home streets priced toward their bidders.** In a full city every
