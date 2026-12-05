@@ -96,7 +96,7 @@ namespace SpatialDemand.Mod
         private EntityQuery people, vacanciesQuery, searches, economyQuery;
         private int cursor;
         private TravelTimeService travel = null!;
-        private long waited, searchLeft;
+        private long waited, searchLeft, searchHeld;
         private uint vacanciesFrame = uint.MaxValue;
         private List<Vacancy> vacancies = new List<Vacancy>();
         private long looked, moved, quit, wouldMove, wouldQuit, stayed, searchJudged, searchChanged;
@@ -254,7 +254,7 @@ namespace SpatialDemand.Mod
                 foreach (var old in lastLooked.Where(kv => !em.Exists(kv.Key) || !JobChoice.Within(frame, kv.Value, JobChoice.CheckDays, GameReads.FramesPerDay)).Select(kv => kv.Key).ToList()) lastLooked.Remove(old);
                 foreach (var old in changed.Where(kv => !em.Exists(kv.Key) || !JobChoice.Within(frame, kv.Value.Frame, JobChoice.CooldownDays, GameReads.FramesPerDay)).Select(kv => kv.Key).ToList()) changed.Remove(old);
                 Mod.Log.Info($"job-choice status mode={Mode}: looked at {looked} people; moved {moved}, quit {quit}; would have moved {wouldMove}, would have quit {wouldQuit}; stayed {stayed}; " +
-                             $"the game's job search answers judged {searchJudged}, changed {searchChanged}, left as given for want of a travel time {searchLeft}; " +
+                             $"the game's job search answers judged {searchJudged}, changed {searchChanged}, held for their travel times {searchHeld}, left as given for want of a travel time {searchLeft}; " +
                              $"{vacancies.Count} workplaces with jobs open; people put off for want of a travel time {waited} times; " +
                              $"left alone for a change of job within the year {cooling} times, the game's moves refused for it {refused}; {changed.Count} recent changes and {lastLooked.Count} last looks remembered; " +
                              $"searched by best case: {prunedPeople} people with {prunedJobs} jobs open to them, {prunedSkipped} never searched for, a second search for {prunedSecond}; " +
@@ -310,7 +310,20 @@ namespace SpatialDemand.Mod
                 // A job outside the city is left to the game.
                 if (path.m_Destination != Entity.Null && em.HasComponent<Game.Objects.OutsideConnection>(path.m_Destination)) { Moves(citizen, now, path.m_Destination, frame); continue; }
                 var chosen = Decide(citizen, (path.m_Destination, path.m_Duration), false, economy, out bool judged, out bool waiting);
-                if (waiting) searchLeft++;
+                if (waiting)
+                {
+                    // The commute times are not in yet. Under Apply a move the game would
+                    // make is held: the game's search ends with no job, the person searches
+                    // again later, and the sweep decides once the times are in.
+                    if (apply && path.m_Destination != Entity.Null && path.m_Destination != now)
+                    {
+                        searchHeld++;
+                        path.m_Destination = Entity.Null;
+                        em.SetComponentData(search, path);
+                        continue;
+                    }
+                    searchLeft++;
+                }
                 if (!judged || chosen == null) { Moves(citizen, now, path.m_Destination, frame); continue; }
                 searchJudged++;
                 // What the game would do with its own answer, and what is best. No answer,
@@ -558,8 +571,8 @@ namespace SpatialDemand.Mod
         }
 
         // One search a person, in two steps. Each job's best case is its score with the
-        // shortest commute its straight-line distance allows, at the fastest speed trips
-        // of that length have been seen to go. The first search times the job the person
+        // shortest commute its straight-line distance allows, at the highest speed limit
+        // in the city. The first search times the job the person
         // has and the two jobs with the best best cases. A job whose best case cannot beat
         // the best found is never searched for; the rest are searched for together, only
         // as far as the longest commute at which any of them could still win, and that
@@ -582,7 +595,7 @@ namespace SpatialDemand.Mod
             var bestCase = new double[n];
             for (int i = 0; i < n; i++)
             {
-                floor[i] = (float)travel.Speeds.FloorUnits(math.distance(home.xz, candidates[i].Job!.Position.xz));
+                floor[i] = (float)travel.FloorUnits(math.distance(home.xz, candidates[i].Job!.Position.xz));
                 bestCase[i] = score(candidates[i], floor[i]);
             }
             var order = Enumerable.Range(0, n).OrderByDescending(i => bestCase[i]).ToList();

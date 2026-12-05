@@ -119,15 +119,20 @@ namespace SpatialDemand.Mod
         private static float SearchCost(float units) => units >= MaxUnits ? MaxSearchCost : Math.Min(MaxSearchCost, units * CostPerUnit * CostSlack);
         private readonly Dictionary<HomeKey, Reach> reached = new Dictionary<HomeKey, Reach>();
         private readonly Dictionary<HomeKey, Dictionary<Entity, float>> wantedMany = new Dictionary<HomeKey, Dictionary<Entity, float>>();
-        // The fastest trips seen by distance, from every answer.
-        public readonly SpatialDemand.Core.SpeedCurve Speeds = new SpatialDemand.Core.SpeedCurve();
+        // The highest speed limit of any road or track in the city, in metres a commute
+        // unit: no trip goes faster in a straight line, give or take short links.
+        public double FastestLimit { get; private set; }
+        public double FloorUnits(double metres)
+        {
+            if (!(FastestLimit > 0)) ReadFastestLimit();
+            return SpatialDemand.Core.JobChoice.FloorUnits(metres, FastestLimit);
+        }
+        private EntityQuery carLanes, trackLanes;
         private readonly Queue<(HomeKey Key, bool Together)> lineMany = new Queue<(HomeKey, bool)>();
         private readonly Dictionary<Entity, ManyAsked> waitingMany = new Dictionary<Entity, ManyAsked>();
         private readonly Stack<Entity> spareMany = new Stack<Entity>();
         private bool madeMany;
         private PathfindQueueSystem pathQueue = null!;
-        private PrefabSystem prefabs = null!;
-        private long loggedChanges;
         private long askedMany, answeredMany, placesMany, resultsMany, reachedMany, gaveUpMany, waitFramesMany;
         private readonly HashSet<Key> busy = new HashSet<Key>();
         private readonly Queue<Wanted> inLine = new Queue<Wanted>();
@@ -150,7 +155,8 @@ namespace SpatialDemand.Mod
             setup = World.GetOrCreateSystemManaged<PathfindSetupSystem>();
             time = World.GetOrCreateSystemManaged<TimeSystem>();
             pathQueue = World.GetOrCreateSystemManaged<PathfindQueueSystem>();
-            prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
+            carLanes = GetEntityQuery(ComponentType.ReadOnly<Game.Net.CarLane>(), ComponentType.Exclude<Deleted>());
+            trackLanes = GetEntityQuery(ComponentType.ReadOnly<Game.Net.TrackLane>(), ComponentType.Exclude<Deleted>());
             economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
         }
 
@@ -161,6 +167,7 @@ namespace SpatialDemand.Mod
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
+            FastestLimit = 0;
             known.Clear(); waiting.Clear(); busy.Clear(); inLine.Clear(); leftFromSave.Clear(); spare.Clear(); made = false;
             reached.Clear(); wantedMany.Clear(); lineMany.Clear(); waitingMany.Clear(); spareMany.Clear(); madeMany = false;
         }
@@ -315,14 +322,8 @@ namespace SpatialDemand.Mod
                 if (askedMany > 0)
                     Mod.Log.Info($"travel times, one search a person: {reached.Count} homes known; asked the game {askedMany} times for {placesMany} places in all, answered {answeredMany} " +
                                  $"with {resultsMany} results ({reachedMany} places reached), gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
-                                 $"{waitingMany.Count} waiting, {lineMany.Count} homes in line; fastest taken (km/h) at 1, 2, 5, 10, 20 km: " +
-                                 string.Join(", ", new[] { 1000, 2000, 5000, 10000, 20000 }.Select(m => (Speeds.Speed(m) * 3.6).ToString("F0"))) + $" from {Speeds.Trips} trips ({Speeds.Faster} of them faster than 200 km/h), {Speeds.Steps} steps");
-                if (Speeds.Changes != loggedChanges)
-                {
-                    loggedChanges = Speeds.Changes;
-                    foreach (var (metres, speed, about) in Speeds.StepList())
-                        Mod.Log.Info($"speed-curve step from {metres:F0} m: {speed * 3.6:F0} km/h; {about}");
-                }
+                                 $"{waitingMany.Count} waiting, {lineMany.Count} homes in line; top speed limit {FastestLimit * 3.6:F0} km/h");
+                ReadFastestLimit();
                 foreach (var old in known.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) known.Remove(old);
                 Mod.Log.Info($"travel times (time of day {time.normalizedTime * 24:F1} h{(Rush ? ", rush" : "")}): {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
                              $"an answer took {(answered > 0 ? waitFrames / (double)answered : 0):F0} frames on average; {waiting.Count} waiting, {inLine.Count} in line");
@@ -413,8 +414,6 @@ namespace SpatialDemand.Mod
                     reach.Frame = frame;
                     // What this search found: the quickest result for each place.
                     var got = new Dictionary<Entity, float>();
-                    // The quickest result's route length and ways of travel, for the log.
-                    var route = new Dictionary<Entity, (float Metres, PathMethod Methods)>();
                     if (pending || gone) gaveUpMany++;
                     else
                     {
@@ -424,31 +423,9 @@ namespace SpatialDemand.Mod
                         {
                             if (r.m_Destination == Entity.Null || r.m_Distance < 0 || (r.m_State & PathFlags.Failed) != 0) continue;
                             resultsMany++;
-                            if (!got.TryGetValue(r.m_Destination, out float was) || r.m_Duration < was)
-                            {
-                                got[r.m_Destination] = r.m_Duration;
-                                route[r.m_Destination] = (r.m_Distance, r.m_Methods);
-                            }
+                            if (!got.TryGetValue(r.m_Destination, out float was) || r.m_Duration < was) got[r.m_Destination] = r.m_Duration;
                         }
                         reachedMany += got.Count;
-                        // The fastest trip to each place, by its straight-line distance.
-                        if (em.Exists(asked.Key.Home) && em.HasComponent<Game.Objects.Transform>(asked.Key.Home))
-                        {
-                            var from = em.GetComponentData<Game.Objects.Transform>(asked.Key.Home).m_Position.xz;
-                            // A place on the home's own street is reached at next to no
-                            // cost by the search and says nothing of speed.
-                            var street = em.HasComponent<Building>(asked.Key.Home) ? em.GetComponentData<Building>(asked.Key.Home).m_RoadEdge : Entity.Null;
-                            foreach (var g in got)
-                                if (em.Exists(g.Key) && em.HasComponent<Game.Objects.Transform>(g.Key) &&
-                                    !(street != Entity.Null && em.HasComponent<Building>(g.Key) && em.GetComponentData<Building>(g.Key).m_RoadEdge == street))
-                                {
-                                    var to = em.GetComponentData<Game.Objects.Transform>(g.Key).m_Position.xz;
-                                    var home = asked.Key.Home; var place = g.Key; float units = g.Value;
-                                    var way = route[place];
-                                    Speeds.Add(math.distance(from, to), units, () => AboutTrip(home, from, place, to, units) +
-                                        $"; route {way.Metres:F0} m ({way.Metres / Math.Max(1e-3f, units) * 3.6f:F0} km/h along it) by {way.Methods}");
-                                }
-                        }
                     }
                     if (asked.Together) togetherAsked.Remove(asked.Key);
                     if (!asked.Together)
@@ -537,34 +514,15 @@ namespace SpatialDemand.Mod
             }
         }
 
-        // Where a building meets its street: the point the game keeps for it on the street.
-        private bool Front(Entity building, out float2 front)
+        // Reads the highest speed limit again: at load, and with each summary, as roads change.
+        private void ReadFastestLimit()
         {
-            front = default;
-            var em = EntityManager;
-            if (!em.HasComponent<Building>(building)) return false;
-            var b = em.GetComponentData<Building>(building);
-            if (b.m_RoadEdge == Entity.Null || !em.HasComponent<Game.Net.Curve>(b.m_RoadEdge)) return false;
-            front = Colossal.Mathematics.MathUtils.Position(em.GetComponentData<Game.Net.Curve>(b.m_RoadEdge).m_Bezier, b.m_CurvePosition).xz;
-            return true;
-        }
-
-        private string Name(Entity e)
-        {
-            var em = EntityManager;
-            if (!em.HasComponent<PrefabRef>(e)) return "?";
-            var prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
-            return prefabs.TryGetPrefab(prefab, out PrefabBase p) ? p.name : "?";
-        }
-
-        // A trip that set a step of the speed curve, for the log: how far apart the
-        // buildings and their street fronts are, and what the buildings are.
-        private string AboutTrip(Entity home, float2 homeAt, Entity place, float2 placeAt, float units)
-        {
-            string fronts = Front(home, out var hf) && Front(place, out var pf)
-                ? $"{math.distance(hf, pf):F0} m between their street fronts (home {math.distance(homeAt, hf):F0} m from its front, place {math.distance(placeAt, pf):F0} m from its)"
-                : "no street front known";
-            return $"{math.distance(homeAt, placeAt):F0} m apart in {units:F0} units, {fronts}; home {home.Index} {Name(home)}, place {place.Index} {Name(place)}";
+            float top = 0;
+            using (var lanes = carLanes.ToComponentDataArray<Game.Net.CarLane>(Allocator.Temp))
+                foreach (var l in lanes) top = math.max(top, l.m_SpeedLimit);
+            using (var lanes = trackLanes.ToComponentDataArray<Game.Net.TrackLane>(Allocator.Temp))
+                foreach (var l in lanes) top = math.max(top, l.m_SpeedLimit);
+            FastestLimit = top;
         }
 
         // The lanes in front of a building, as targets for the game's search: every car

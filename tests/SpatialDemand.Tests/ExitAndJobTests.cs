@@ -143,31 +143,13 @@ internal static class ExitAndJobTests
             Near(7, JobChoice.Threshold(new[] { 5.0, 7.0 }, 0, 1));
             Near(3, JobChoice.Threshold(new[] { double.NaN, 3.0 }, -1, 1));
         });
-        test("the fastest speed by distance: 200 km/h until enough trips, then the top seen at that distance or less", () =>
+        test("the shortest trip: straight-line distance at the city's top speed limit, plus a fifth", () =>
         {
-            var curve = new SpeedCurve();
-            Near(36, curve.FloorUnits(2000));
-            for (int i = 0; i < SpeedCurve.MinTrips; i++) curve.Add(1000, 100);   // 10 m/s at 1 km
-            curve.Add(5100, 300);                                                 // 17 m/s at 5.1 km
-            Near(SpeedCurve.Fallback, curve.Speed(900));                          // nothing seen that short
-            Near(10 * SpeedCurve.Margin, curve.Speed(1000));
-            Near(10 * SpeedCurve.Margin, curve.Speed(5099));
-            Near(17 * SpeedCurve.Margin, curve.Speed(5100));
-            Near(17 * SpeedCurve.Margin, curve.Speed(20000));
-            Assert.Equal(2, curve.Steps);
-            // A slower longer trip adds no step; a faster shorter one replaces the longer
-            // steps it beats.
-            curve.Add(8000, 1000);
-            Assert.Equal(2, curve.Steps);
-            curve.Add(2100, 70);
-            Near(10 * SpeedCurve.Margin, curve.Speed(2000));
-            Near(30 * SpeedCurve.Margin, curve.Speed(2100));
-            Near(30 * SpeedCurve.Margin, curve.Speed(20000));
-            Assert.Equal(2, curve.Steps);
-            curve.Add(1000, 0.1);
-            Near(SpeedCurve.Fallback, curve.Speed(1000));
-            Assert.Equal(1, curve.Steps);
-            Assert.Equal(1, (int)curve.Faster);
+            // 36 m/s (about 130 km/h) plus a fifth is 43.2 m a unit.
+            Near(100, JobChoice.FloorUnits(4320, 36));
+            // Before any limit is read, 200 km/h plus a fifth.
+            Near(2000 / (JobChoice.FallbackSpeed * 1.2), JobChoice.FloorUnits(2000, 0));
+            Near(0, JobChoice.FloorUnits(-5, 36));
         });
         test("the break-even commute is the longest that still beats the threshold", () =>
         {

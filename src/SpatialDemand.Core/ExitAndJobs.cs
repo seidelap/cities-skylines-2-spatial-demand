@@ -71,6 +71,14 @@ namespace SpatialDemand.Core
         // 262,144 frames.
         public static double CommuteHours(double gameCommuteTime) => Math.Max(0, gameCommuteTime) * 60.0 * 24.0 / 262144.0;
 
+        // The shortest a trip can take: its straight-line distance at the highest speed
+        // limit of any road or track in the city (metres a commute unit), plus a fifth for
+        // the short links the game times at next to nothing. 200 km/h until that is read.
+        public const double HighwayMargin = 1.2;
+        public const double FallbackSpeed = 200 / 3.6;
+        public static double FloorUnits(double metres, double fastestLimit) =>
+            Math.Max(0, metres) / ((fastestLimit > 0 ? fastestLimit : FallbackSpeed) * HighwayMargin);
+
         // What the game pays a worker after income tax: tax only on what is above the
         // minimum earnings.
         public static double NetWage(double wage, double minimumEarnings, double taxPercent) =>

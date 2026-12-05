@@ -490,9 +490,8 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
     any hour.
   - One search a person searches only for jobs that could still win. A job's best
     case is its score at the shortest commute its straight-line distance allows,
-    at the fastest trips of that length or less have been seen to go (plus a
-    fifth, leaving out trips to the home's own street; 200 km/h until enough are
-    seen), kept as the exact steps of that curve. The first search
+    at the highest speed limit of any road or track in the city (plus a fifth, for
+    the short links the game times at next to nothing). The first search
     times the job the person has and the two best best cases; a second, only where
     some other job's best case beats the best found, times those jobs and the first
     search's again, as far as any of them could still win, so that the choice
@@ -500,7 +499,8 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
   - A separate measurement, off by default, checks whether times through a few much
     used streets ("via points") would be close enough to direct searches.
   - It acts in two places: the answers of the game's own job search, just before the
-    game hires on them, and a sweep that looks at a person in work every three game
+    game hires on them (a move whose commute times are not in yet is held under
+    Apply, and the sweep decides once they are), and a sweep that looks at a person in work every three game
     days and at one out of work every day, at most 300 judged every 1,024 frames.
   - A change of job, or a first job, is kept for 12 days (a game year): the person
     is not looked at, and the game's search cannot move them.
