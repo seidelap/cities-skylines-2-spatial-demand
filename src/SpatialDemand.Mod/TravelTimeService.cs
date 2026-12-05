@@ -126,6 +126,8 @@ namespace SpatialDemand.Mod
         private readonly Stack<Entity> spareMany = new Stack<Entity>();
         private bool madeMany;
         private PathfindQueueSystem pathQueue = null!;
+        private PrefabSystem prefabs = null!;
+        private long loggedChanges;
         private long askedMany, answeredMany, placesMany, resultsMany, reachedMany, gaveUpMany, waitFramesMany;
         private readonly HashSet<Key> busy = new HashSet<Key>();
         private readonly Queue<Wanted> inLine = new Queue<Wanted>();
@@ -148,6 +150,7 @@ namespace SpatialDemand.Mod
             setup = World.GetOrCreateSystemManaged<PathfindSetupSystem>();
             time = World.GetOrCreateSystemManaged<TimeSystem>();
             pathQueue = World.GetOrCreateSystemManaged<PathfindQueueSystem>();
+            prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
             economyQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
         }
 
@@ -314,6 +317,12 @@ namespace SpatialDemand.Mod
                                  $"with {resultsMany} results ({reachedMany} places reached), gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
                                  $"{waitingMany.Count} waiting, {lineMany.Count} homes in line; fastest taken (km/h) at 1, 2, 5, 10, 20 km: " +
                                  string.Join(", ", new[] { 1000, 2000, 5000, 10000, 20000 }.Select(m => (Speeds.Speed(m) * 3.6).ToString("F0"))) + $" from {Speeds.Trips} trips ({Speeds.Faster} of them faster than 200 km/h), {Speeds.Steps} steps");
+                if (Speeds.Changes != loggedChanges)
+                {
+                    loggedChanges = Speeds.Changes;
+                    foreach (var (metres, speed, about) in Speeds.StepList())
+                        Mod.Log.Info($"speed-curve step from {metres:F0} m: {speed * 3.6:F0} km/h; {about}");
+                }
                 foreach (var old in known.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) known.Remove(old);
                 Mod.Log.Info($"travel times (time of day {time.normalizedTime * 24:F1} h{(Rush ? ", rush" : "")}): {known.Count} pairs of streets known; asked the game {asked} times, answered {answered} ({none} with no route), gave up on {gaveUp}; " +
                              $"an answer took {(answered > 0 ? waitFrames / (double)answered : 0):F0} frames on average; {waiting.Count} waiting, {inLine.Count} in line");
@@ -426,7 +435,11 @@ namespace SpatialDemand.Mod
                             foreach (var g in got)
                                 if (em.Exists(g.Key) && em.HasComponent<Game.Objects.Transform>(g.Key) &&
                                     !(street != Entity.Null && em.HasComponent<Building>(g.Key) && em.GetComponentData<Building>(g.Key).m_RoadEdge == street))
-                                    Speeds.Add(math.distance(from, em.GetComponentData<Game.Objects.Transform>(g.Key).m_Position.xz), g.Value);
+                                {
+                                    var to = em.GetComponentData<Game.Objects.Transform>(g.Key).m_Position.xz;
+                                    var home = asked.Key.Home; var place = g.Key; float units = g.Value;
+                                    Speeds.Add(math.distance(from, to), units, () => AboutTrip(home, from, place, to, units));
+                                }
                         }
                     }
                     if (asked.Together) togetherAsked.Remove(asked.Key);
@@ -514,6 +527,36 @@ namespace SpatialDemand.Mod
                 askedMany++;
                 placesMany += list.Count;
             }
+        }
+
+        // Where a building meets its street: the point the game keeps for it on the street.
+        private bool Front(Entity building, out float2 front)
+        {
+            front = default;
+            var em = EntityManager;
+            if (!em.HasComponent<Building>(building)) return false;
+            var b = em.GetComponentData<Building>(building);
+            if (b.m_RoadEdge == Entity.Null || !em.HasComponent<Game.Net.Curve>(b.m_RoadEdge)) return false;
+            front = Colossal.Mathematics.MathUtils.Position(em.GetComponentData<Game.Net.Curve>(b.m_RoadEdge).m_Bezier, b.m_CurvePosition).xz;
+            return true;
+        }
+
+        private string Name(Entity e)
+        {
+            var em = EntityManager;
+            if (!em.HasComponent<PrefabRef>(e)) return "?";
+            var prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
+            return prefabs.TryGetPrefab(prefab, out PrefabBase p) ? p.name : "?";
+        }
+
+        // A trip that set a step of the speed curve, for the log: how far apart the
+        // buildings and their street fronts are, and what the buildings are.
+        private string AboutTrip(Entity home, float2 homeAt, Entity place, float2 placeAt, float units)
+        {
+            string fronts = Front(home, out var hf) && Front(place, out var pf)
+                ? $"{math.distance(hf, pf):F0} m between their street fronts (home {math.distance(homeAt, hf):F0} m from its front, place {math.distance(placeAt, pf):F0} m from its)"
+                : "no street front known";
+            return $"{math.distance(homeAt, placeAt):F0} m apart in {units:F0} units, {fronts}; home {home.Index} {Name(home)}, place {place.Index} {Name(place)}";
         }
 
         // The lanes in front of a building, as targets for the game's search: every car
