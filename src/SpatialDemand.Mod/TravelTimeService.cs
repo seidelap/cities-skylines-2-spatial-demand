@@ -324,7 +324,7 @@ namespace SpatialDemand.Mod
             if (buildings.All(Known))
             {
                 // Answers half a day old are asked for again, each as far as before.
-                foreach (var kv in reach.Asked)
+                foreach (var kv in reach!.Asked)
                     if (unchecked(frame - kv.Value.Frame) >= RefreshFrames) LineMany(key, kv.Key, kv.Value.Cost);
                 return true;
             }
