@@ -983,6 +983,8 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
   - Bids stayed far above rents: from 1.6 to 88 times the rent, the middle one 16
     to 19 times, so prices have a long way to rise before bidders spread widely.
     How far, and whether residents can then stay, was not seen in an hour.
+- **Travel searches stay at rush hour only**, even in big cities: many people's
+  commutes go unjudged there, by choice.
 - **Extractors** (the same runs, business sites on Apply and the industrial search
   swapped): 9 extractor companies without premises and no extractor premises free
   at every summary, so the swap leaves the game's own extractor search working.
