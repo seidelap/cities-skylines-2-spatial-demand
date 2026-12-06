@@ -175,6 +175,52 @@ internal static class ModelTests
             var rich = new HomeSeeker { Income = 3000, CurrentScore = 0, CurrentCost = 200 };
             Near(2300, felt.Bid(rich, 100, 0, felt.Total(rich, 0, 200), 5000)!.Value, 1e-6);
         });
+        test("a household bids on every full street it would rather live on at the rent there now", () =>
+        {
+            // It has a home scoring 0 that costs 200 and leaves it 800: worth 400 to it.
+            var seekers = new[] { new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 } };
+            var outcomes = HomeMarket.Settle(seekers, new List<HomeOption>(), (h, o) => 0);
+            var references = HomeMarket.References(seekers, outcomes, felt, null);
+            Near(400, references[0]!.Value);
+            var targets = new[]
+            {
+                new HomeTarget { Rent = 100 },  // scores 100: worth 500 now, up to a rent of 300
+                new HomeTarget { Rent = 100 },  // scores 50: worth 450 now, up to 250
+                new HomeTarget { Rent = 280 },  // scores 50 but already dearer than 250: worth 370, no bid
+                new HomeTarget { Rent = 100 },  // scores below its own home: the game would not move it
+            };
+            double[] scores = { 100, 50, 50, -10 };
+            var bids = HomeMarket.Bids(seekers, outcomes, references, targets, (h, t) => scores[t], felt, 5000);
+            Near(300, bids[0].Single(), 1e-6);
+            Near(250, bids[1].Single(), 1e-6);
+            Assert.Equal(0, bids[2].Count);
+            Assert.Equal(0, bids[3].Count);
+            // Starting the search from a rent known to be worth it gives the same bid.
+            Near(300, felt.Bid(seekers[0], 100, 0, 400, 5000, 100)!.Value, 1e-6);
+        });
+        test("bids that each stand for several households clear a street at its Nth household", () =>
+        {
+            var bids = new MarketLandValue.WeightedBids();
+            bids.Add(2.0, 1.5); bids.Add(5.0, 1.5); bids.Add(3.0, 1.5);
+            Near(4.5, bids.Households);
+            // Highest first: 5 stands for households 1 and 1.5, 3 for up to 3, 2 for up to 4.5.
+            Near(5.0, bids.At(0)!.Value);
+            Near(3.0, bids.At(1)!.Value);
+            Near(3.0, bids.Clearing(3)!.Value);
+            Near(2.0, bids.Clearing(4)!.Value);
+            Assert.True(bids.Clearing(5) == null);
+            // Gathered over three looks, each stood for a third as many.
+            bids.Scale(1 / 3.0);
+            Near(3.0, bids.Clearing(1)!.Value);
+            Assert.True(bids.Clearing(2) == null);
+            // Trimming keeps the highest that count for enough households, and the count of all.
+            var many = new MarketLandValue.WeightedBids();
+            for (int i = 1; i <= 10; i++) many.Add(i, 1);
+            many.Trim(3);
+            Assert.Equal(3, many.Kept);
+            Near(8, many.Clearing(3)!.Value);
+            Near(10, many.Households);
+        });
         test("no offer is more than income leaves after the home's bills, and a supported household offers nothing", () =>
         {
             Near(900, plain.Bid(new HomeSeeker { Income = 1000, Size = 2 }, 5, 100, null, 5000)!.Value);
@@ -280,7 +326,7 @@ internal static class ModelTests
             var stays = HomeMarket.Settle(seekers, options, (h, o) => 9, 0);
             Near(7, stays[0].Score); Near(30, stays[0].Cost); Assert.Equal(-1, stays[0].Option);
         });
-        test("a household bids for one home only, the one worth most to it at its rent now", () =>
+        test("each household bids on every home worth more to it at its rent now, not only the best", () =>
         {
             // Two full streets: a home scoring 100 at rent 300, and one scoring 60 at rent 100.
             var targets = new[] { new HomeTarget { Rent = 300 }, new HomeTarget { Rent = 100 } };
@@ -288,16 +334,17 @@ internal static class ModelTests
             // A household with a home scoring 0 that costs 200, with 1,000 a day: the dearer home
             // is worth 400 to it, no more than its own, and the cheaper one 460, so it bids for that one only.
             var poorer = new HomeSeeker { Income = 1000, CurrentScore = 0, CurrentCost = 200 };
-            // One with 3,000 a day keeps the game's highest wellbeing at either rent, so the
-            // better home is worth more to it.
+            // One with 3,000 a day keeps the game's highest wellbeing at either rent, so both
+            // homes are worth more to it, and it bids for both.
             var richer = new HomeSeeker { Income = 3000, CurrentScore = 0, CurrentCost = 200 };
             var seekers = new[] { poorer, richer };
             var outcomes = HomeMarket.Settle(seekers, new List<HomeOption>(), (h, o) => 0);
             var references = HomeMarket.References(seekers, outcomes, felt, null);
             var bids = HomeMarket.Bids(seekers, outcomes, references, targets, Score, felt, 5000);
-            Assert.Equal(1, bids[0].Count); Assert.Equal(1, bids[1].Count);
+            Assert.Equal(1, bids[0].Count); Assert.Equal(2, bids[1].Count);
             Near(2300, bids[0][0], 1e-6); // the richer household, as in the test above
-            Near(260, bids[1][0], 1e-6);  // 60 more score is worth 60 more than the 200 it pays
+            Near(2260, bids[1][0], 1e-6); // the richer: 60 more score is worth up to a spare 740
+            Near(260, bids[1][1], 1e-6);  // the poorer: 60 more score is worth 60 more than the 200 it pays
         });
         test("a household that would stay bids only for a home worth more than staying by the stay bonus", () =>
         {

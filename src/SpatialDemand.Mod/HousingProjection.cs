@@ -203,8 +203,10 @@ namespace SpatialDemand.Mod
             weight <= 1 ? free : (int)Math.Floor(free / weight + draw);
 
         // Builds the market as it stands. Call after completing jobs. Null if the game's
-        // score inputs are not ready.
-        public View? Build(EconomyParameterData economy)
+        // score inputs are not ready. sampleOffset, from 0 to 1, picks which recorded
+        // seekers are looked at where there are more than can be; residentsFrom lends
+        // the residents' figures of a view read just before, instead of reading them again.
+        public View? Build(EconomyParameterData economy, double sampleOffset = 0, View? residentsFrom = null)
         {
             if (!Inputs()) return null;
             var em = EntityManager;
@@ -257,7 +259,7 @@ namespace SpatialDemand.Mod
             // Each seeker looked at stands for this many of those recorded. If the free
             // homes in that proportion are still more buildings than can be looked at,
             // fewer seekers are looked at, each standing for more.
-            var sample = recorder.Recent(MaxSeekers);
+            var sample = recorder.Recent(MaxSeekers, sampleOffset);
             double weight = sample.Count > 0 ? Math.Max(1.0, recorder.Count / (double)sample.Count) : 1;
             for (int round = 0; round < 6; round++)
             {
@@ -312,6 +314,14 @@ namespace SpatialDemand.Mod
             view.MiddleHappiness = happiness.Count > 0 ? happiness[happiness.Count / 2] : 0;
             // The residents' homes: the typical one for the log, and how happy residents
             // are with what their homes are worth to them.
+            if (residentsFrom != null)
+            {
+                view.Residents = residentsFrom.Residents;
+                view.ResidentScores.AddRange(residentsFrom.ResidentScores);
+                view.Typical = residentsFrom.Typical;
+                view.ResidentsOnAverage = residentsFrom.ResidentsOnAverage;
+                return view;
+            }
             using (var housed = residents.ToEntityArray(Allocator.Temp))
             {
                 var qualities = new Dictionary<Entity, HomeScoreAdapter.OptionQuality>();
@@ -443,15 +453,40 @@ namespace SpatialDemand.Mod
             public double Rent;
         }
 
-        // Bids for homes on full streets. Each recent seeker bids for one street at
-        // most: the one whose home is worth most to it at the rent now, if that beats
-        // what it gets otherwise. For each street with a bid, every bid as a multiple
-        // of the rent there now, highest first.
-        public Dictionary<Entity, List<double>> StreetBids(View view, IReadOnlyList<StreetTarget> streets)
+        // Full streets made ready to bid for: a home like those there, what it costs
+        // besides rent, and its quality, worked out once for several views.
+        public sealed class PreparedStreets
         {
-            var result = new Dictionary<Entity, List<double>>();
+            public readonly List<StreetTarget> Streets = new List<StreetTarget>();
+            public readonly List<HomeTarget> Targets = new List<HomeTarget>();
+            public readonly List<HomeScoreAdapter.OptionQuality> Qualities = new List<HomeScoreAdapter.OptionQuality>();
+        }
+
+        // Null if the game's score inputs are not ready. Call after completing jobs.
+        public PreparedStreets? Prepare(IReadOnlyList<StreetTarget> streets, EconomyParameterData economy)
+        {
+            if (!Inputs()) return null;
             var em = EntityManager;
-            if (view.Seekers.Count == 0 || streets.Count == 0) return result;
+            var prepared = new PreparedStreets();
+            foreach (var s in streets)
+            {
+                if (!em.Exists(s.Like) || !em.HasComponent<PrefabRef>(s.Like) || !em.HasComponent<Building>(s.Like)) continue;
+                var prefab = em.GetComponentData<PrefabRef>(s.Like).m_Prefab;
+                prepared.Streets.Add(s);
+                prepared.Targets.Add(new HomeTarget { Rent = s.Rent, Bills = costs.HomeBills(s.Like, prefab, economy) });
+                prepared.Qualities.Add(adapter.Quality(s.Like, prefab, em.GetComponentData<Building>(s.Like)));
+            }
+            return prepared;
+        }
+
+        // Bids for homes on full streets from the seekers of one view. Each bids for every
+        // street whose home it would rather have at the rent there now than what it gets
+        // otherwise; its bid is the most it would pay there. Each bid goes into that
+        // street's book as a multiple of the rent there now, standing for as many
+        // households as the seeker does, times share. Returns how many bids were made.
+        public int StreetBids(View view, PreparedStreets prepared, Dictionary<Entity, MarketLandValue.WeightedBids> into, double share)
+        {
+            if (view.Seekers.Count == 0 || prepared.Streets.Count == 0) return 0;
             view.Outcomes ??= HomeMarket.Settle(view.Seekers, view.Options, view.Score);
             if (view.References == null)
             {
@@ -464,35 +499,20 @@ namespace SpatialDemand.Mod
                     if (outside.HasValue && view.References[h].HasValue && outside.Value >= view.References[h]!.Value) view.HeldByOutside++;
                 }
             }
-            var targets = new List<HomeTarget>();
-            var qualities = new List<HomeScoreAdapter.OptionQuality>();
-            foreach (var s in streets)
-            {
-                var prefab = em.GetComponentData<PrefabRef>(s.Like).m_Prefab;
-                targets.Add(new HomeTarget { Rent = s.Rent, Bills = costs.HomeBills(s.Like, prefab, view.Economy) });
-                qualities.Add(adapter.Quality(s.Like, prefab, em.GetComponentData<Building>(s.Like)));
-            }
-            var bids = HomeMarket.Bids(view.Seekers, view.Outcomes, view.References, targets,
-                (h, t) => HomeScoreAdapter.Score(qualities[t], view.Households[h].Size, view.Households[h].Children, view.Households[h].Happiness),
+            var bids = HomeMarket.Bids(view.Seekers, view.Outcomes, view.References, prepared.Targets,
+                (h, t) => HomeScoreAdapter.Score(prepared.Qualities[t], view.Households[h].Size, view.Households[h].Children, view.Households[h].Happiness),
                 view.Valuation, Math.Max(1, view.MaxRent));
-            for (int t = 0; t < streets.Count; t++)
+            int made = 0;
+            for (int t = 0; t < prepared.Streets.Count; t++)
             {
                 if (bids[t].Count == 0) continue;
-                double rent = Math.Max(1, streets[t].Rent);
-                var ratios = new List<double>(bids[t].Count);
-                // Each bid stands for as many households as its seeker does.
-                double owed = 0;
-                foreach (double bid in bids[t])
-                {
-                    owed += view.Weight;
-                    int copies = (int)owed;
-                    owed -= copies;
-                    for (int c = 0; c < copies && ratios.Count < 4096; c++) ratios.Add(bid / rent);
-                }
-                if (ratios.Count == 0) continue;
-                result[streets[t].Street] = ratios;
+                double rent = Math.Max(1, prepared.Streets[t].Rent);
+                var street = prepared.Streets[t].Street;
+                if (!into.TryGetValue(street, out var book)) into[street] = book = new MarketLandValue.WeightedBids();
+                foreach (double bid in bids[t]) book.Add(bid / rent, view.Weight * share);
+                made += bids[t].Count;
             }
-            return result;
+            return made;
         }
     }
 }

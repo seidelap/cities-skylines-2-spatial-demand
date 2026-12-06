@@ -292,8 +292,12 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             if (unchecked(frame - book.RefreshedFrame) >= book.RefreshInterval || book.RefreshedFrame == 0)
             {
+                long started = Timing.Start();
                 book.Refresh(frame);
+                Timing.Stop(Timing.Book + "reading companies", started);
+                started = Timing.Start();
                 siteRecords.Refresh();
+                Timing.Stop(Timing.Book + "reading sites", started);
             }
             var view = new View { Sites = siteRecords.Records, Radius = radius };
             using (var entities = seekers.ToEntityArray(Allocator.Temp))

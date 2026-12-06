@@ -121,6 +121,7 @@ namespace SpatialDemand.Mod
         // The next city's streets are all seen for the first time and keep their values.
         protected override void ForgetCity()
         {
+            check = null;
             streets.Clear();
             seeded = false;
             lastDaily = uint.MaxValue;
@@ -260,10 +261,10 @@ namespace SpatialDemand.Mod
             // down only once it has been seen empty at two checks in a row.
             uint interval = (uint)(GameReads.FramesPerDay / Math.Max(1, Mod.Settings?.LandValueChecksPerDay ?? 1));
             if (lastDaily == uint.MaxValue) lastDaily = frame;
-            if (unchecked(frame - lastDaily) >= interval)
+            if (check == null && unchecked(frame - lastDaily) >= interval)
             {
                 lastDaily = frame;
-                Daily(apply, frame);
+                StartCheck(apply, frame);
             }
             if (apply)
             {
@@ -355,115 +356,233 @@ namespace SpatialDemand.Mod
             return kept;
         }
 
-        private void Daily(bool apply, uint frame)
+        // A check is spread over many updates, the way the game spreads its own work:
+        // the buildings are read a sixteenth at a time, households bid in sixteen groups
+        // of those recorded (a different group each time), and the streets step a
+        // sixteenth at a time. No one update does the whole check.
+        private const int Slices = 16;
+        private sealed class Check
+        {
+            public uint Frame;
+            public bool Apply;
+            public int Stage, Slice;
+            public LandValueRules Rules = new LandValueRules();
+            public EconomyParameterData Economy;
+            public Entity[] Buildings = Array.Empty<Entity>();
+            public readonly Dictionary<Entity, OnStreet> Units = new Dictionary<Entity, OnStreet>();
+            public List<HousingProjection.StreetTarget> HomeTargets = new List<HousingProjection.StreetTarget>();
+            public Dictionary<Entity, HousingProjection.StreetTarget> HomeLike = new Dictionary<Entity, HousingProjection.StreetTarget>();
+            public int FullHomeStreets;
+            public HousingProjection.PreparedStreets? Prepared;
+            public readonly Dictionary<Entity, MarketLandValue.WeightedBids> HomeBids = new Dictionary<Entity, MarketLandValue.WeightedBids>();
+            public HousingProjection.View? FirstHomes;
+            public int HomeLooks, HomeBidsMade, CanBid, HeldByOutside, SeekersLooked;
+            public double SeekerWeight;
+            public List<BusinessSiteMarket.StreetTarget> BusinessTargets = new List<BusinessSiteMarket.StreetTarget>();
+            public int FullBusinessStreets, BusinessUnits, BusinessBidders;
+            public Dictionary<(Entity, int), List<double>>? BusinessBids;
+            public Dictionary<Entity, BusinessBook.CompanyRecord>? Books;
+            public Entity[] StreetKeys = Array.Empty<Entity>();
+            public int Up, Down, Held, Priced, Weighed, Cleared;
+            public double PullSum;
+            public readonly Dictionary<string, int> Reasons = new Dictionary<string, int>();
+            public readonly List<double> ClearingRatios = new List<double>();
+            public double Milliseconds, Longest;
+            public int Updates;
+        }
+        private Check? check;
+
+        private void StartCheck(bool apply, uint frame)
         {
             checks++;
-            var em = EntityManager;
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
-            var rules = new LandValueRules
+            check = new Check
             {
-                StepFraction = (Mod.Settings?.LandValueStepPercent ?? 5) / 100.0,
-                Max = Mod.Settings?.LandValueMax ?? 10000,
-                EmptyDaysBeforeStepDown = 2,
-            };
-            // What stands on each street: every building with its use, and by use the
-            // units, the tenants and one building to stand for it.
-            var units = new Dictionary<Entity, OnStreet>();
-            using (var list = buildings.ToEntityArray(Allocator.Temp))
-                foreach (var b in list)
+                Frame = frame, Apply = apply,
+                Economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>(),
+                Rules = new LandValueRules
                 {
-                    var edge = em.GetComponentData<Building>(b).m_RoadEdge;
-                    if (edge == Entity.Null) continue;
-                    var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
-                    bool uc = em.HasComponent<UnderConstruction>(b);
-                    if (uc) { var next = em.GetComponentData<UnderConstruction>(b).m_NewPrefab; if (next != Entity.Null) prefab = next; }
-                    if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
-                    int n = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties();
-                    int taken = uc ? 0 : em.GetBuffer<Renter>(b, true).Length;
-                    if (!units.TryGetValue(edge, out var u)) units[edge] = u = new OnStreet();
-                    if (uc) { u.Building += n; continue; }
-                    // A building with homes counts as homes, whatever else is in it.
-                    int use = em.HasComponent<ResidentialProperty>(b) ? 0 : em.HasComponent<CommercialProperty>(b) ? 1 : em.HasComponent<OfficeProperty>(b) ? 3 : 2;
-                    u.Units[use] += n; u.Occupied[use] += Math.Min(n, taken);
-                    if (u.Like[use] == Entity.Null) u.Like[use] = b;
-                    u.Buildings.Add((b, prefab, use, n));
-                }
-            HousingProjection.View? homes = null;
-            BusinessSiteMarket.View? premises = null;
-            Dictionary<Entity, BusinessBook.CompanyRecord>? books = null;
-            costs.Refresh(frame);
-            var workers = GetComponentLookup<Worker>(true);
-            var citizens = GetComponentLookup<Citizen>(true);
-            var health = GetComponentLookup<HealthProblem>(true);
-            var students = GetComponentLookup<Game.Citizens.Student>(true);
-            var rates = taxes.GetTaxRates();
-            int up = 0, down = 0, held = 0, priced = 0, weighed = 0;
-            double pullSum = 0;
-            var reasons = new Dictionary<string, int>();
-            // Homes: each seeker bids for one full street at most, so the bids are
-            // gathered for all streets together before any street is looked at.
-            var homeTargets = new List<HousingProjection.StreetTarget>();
+                    StepFraction = (Mod.Settings?.LandValueStepPercent ?? 5) / 100.0,
+                    Max = Mod.Settings?.LandValueMax ?? 10000,
+                    EmptyDaysBeforeStepDown = 2,
+                },
+            };
+            using var list = buildings.ToEntityArray(Allocator.Temp);
+            check.Buildings = list.ToArray();
+        }
+
+        // One update's share of the check under way, if any. Called by the stepper.
+        internal void ContinueCheck()
+        {
+            var c = check;
+            if (c == null) return;
+            if (Mode == CapabilityMode.Off) { check = null; return; }
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            long started = Timing.Start();
+            EntityManager.CompleteAllTrackedJobs();
+            string part;
+            switch (c.Stage)
+            {
+                case 0: part = "reading buildings"; ReadBuildings(c); break;
+                case 1: part = "full streets and business bids"; FindTargets(c); break;
+                case 2: part = "household bids"; HouseholdBids(c); break;
+                case 3: part = "stepping streets"; StepStreets(c); break;
+                default: part = "report"; Report(c); check = null; break;
+            }
+            double ms = timer.Elapsed.TotalMilliseconds;
+            c.Milliseconds += ms; c.Updates++;
+            if (ms > c.Longest) c.Longest = ms;
+            Timing.Stop(Timing.LandValue + part, started);
+        }
+
+        // Moves to the next slice, or to the next stage after the last one.
+        private static bool NextSlice(Check c)
+        {
+            if (++c.Slice < Slices) return false;
+            c.Slice = 0; c.Stage++;
+            return true;
+        }
+
+        private static (int from, int to) Range(int count, int slice) => (count * slice / Slices, count * (slice + 1) / Slices);
+
+        // What stands on each street: every building with its use, and by use the units,
+        // the tenants and one building to stand for it.
+        private void ReadBuildings(Check c)
+        {
+            var em = EntityManager;
+            var (from, to) = Range(c.Buildings.Length, c.Slice);
+            for (int i = from; i < to; i++)
+            {
+                var b = c.Buildings[i];
+                if (!em.Exists(b) || em.HasComponent<Deleted>(b) || !em.HasComponent<Building>(b) || !em.HasBuffer<Renter>(b)) continue;
+                var edge = em.GetComponentData<Building>(b).m_RoadEdge;
+                if (edge == Entity.Null) continue;
+                var prefab = em.GetComponentData<PrefabRef>(b).m_Prefab;
+                bool uc = em.HasComponent<UnderConstruction>(b);
+                if (uc) { var next = em.GetComponentData<UnderConstruction>(b).m_NewPrefab; if (next != Entity.Null) prefab = next; }
+                if (!em.HasComponent<BuildingPropertyData>(prefab)) continue;
+                int n = em.GetComponentData<BuildingPropertyData>(prefab).CountProperties();
+                int taken = uc ? 0 : em.GetBuffer<Renter>(b, true).Length;
+                if (!c.Units.TryGetValue(edge, out var u)) c.Units[edge] = u = new OnStreet();
+                if (uc) { u.Building += n; continue; }
+                // A building with homes counts as homes, whatever else is in it.
+                int use = em.HasComponent<ResidentialProperty>(b) ? 0 : em.HasComponent<CommercialProperty>(b) ? 1 : em.HasComponent<OfficeProperty>(b) ? 3 : 2;
+                u.Units[use] += n; u.Occupied[use] += Math.Min(n, taken);
+                if (u.Like[use] == Entity.Null) u.Like[use] = b;
+                u.Buildings.Add((b, prefab, use, n));
+            }
+            if (NextSlice(c)) c.Buildings = Array.Empty<Entity>();
+        }
+
+        private static bool Standing(EntityManager em, Entity b) =>
+            b != Entity.Null && em.Exists(b) && !em.HasComponent<Deleted>(b) && em.HasComponent<PrefabRef>(b) && em.HasComponent<Building>(b);
+
+        // The full streets to bid for, and the bids of companies looking for premises,
+        // which are few and are worked out in one go.
+        private void FindTargets(Check c)
+        {
+            var em = EntityManager;
+            var economy = c.Economy;
             foreach (var entry in streets)
             {
-                if (!units.TryGetValue(entry.Key, out var on) || on.Units[0] <= 0 || on.Occupied[0] < on.Units[0] || on.Building > 0) continue;
+                if (!c.Units.TryGetValue(entry.Key, out var on) || on.Units[0] <= 0 || on.Occupied[0] < on.Units[0] || on.Building > 0) continue;
                 var like = on.Like[0];
-                homeTargets.Add(new HousingProjection.StreetTarget
+                if (!Standing(em, like)) continue;
+                c.HomeTargets.Add(new HousingProjection.StreetTarget
                 {
                     Street = entry.Key, Like = like,
                     Rent = Math.Max(1, GameReads.RentPerUnit(em, em.GetComponentData<PrefabRef>(like).m_Prefab, (float)entry.Value.Value, economy)),
                 });
             }
-            int fullHomeStreets = homeTargets.Count;
-            homeTargets = Thin(homeTargets, MaxHomeTargets, checks);
-            Dictionary<Entity, List<double>>? homeBids = null;
-            if (homeTargets.Count > 0)
-            {
-                homes ??= housing.Build(economy);
-                if (homes != null) homeBids = housing.StreetBids(homes, homeTargets);
-            }
-            priced += homeTargets.Count;
-            // Business premises the same way: each company looking for premises bids for
-            // one full street at most, and types that are not looking do not bid.
-            var businessTargets = new List<BusinessSiteMarket.StreetTarget>();
-            int businessUnits = 0;
+            c.FullHomeStreets = c.HomeTargets.Count;
+            c.HomeTargets = Thin(c.HomeTargets, MaxHomeTargets, checks);
+            c.HomeLike = c.HomeTargets.ToDictionary(t => t.Street, t => t);
+            c.Priced += c.HomeTargets.Count;
+            // Business premises: each company looking for premises bids for one full
+            // street at most, and types that are not looking do not bid.
             foreach (var entry in streets)
             {
-                if (!units.TryGetValue(entry.Key, out var on) || on.Building > 0) continue;
+                if (!c.Units.TryGetValue(entry.Key, out var on) || on.Building > 0) continue;
                 for (int use = 1; use < 4; use++)
                 {
                     if (on.Units[use] <= 0 || on.Occupied[use] < on.Units[use]) continue;
                     var like = on.Like[use];
+                    if (!Standing(em, like) || !em.HasComponent<Game.Objects.Transform>(like)) continue;
                     var likePrefab = em.GetComponentData<PrefabRef>(like).m_Prefab;
+                    if (!em.HasComponent<BuildingPropertyData>(likePrefab)) continue;
                     var pos = em.GetComponentData<Game.Objects.Transform>(like).m_Position;
-                    businessTargets.Add(new BusinessSiteMarket.StreetTarget
+                    c.BusinessTargets.Add(new BusinessSiteMarket.StreetTarget
                     {
                         Street = entry.Key, Use = use,
                         Place = new BusinessBook.Place { X = pos.x, Z = pos.z, BuildingPrefab = likePrefab, Edge = entry.Key, CurvePos = em.GetComponentData<Building>(like).m_CurvePosition },
                         Property = em.GetComponentData<BuildingPropertyData>(likePrefab),
                         Rent = Math.Max(1, GameReads.RentPerUnit(em, likePrefab, (float)entry.Value.Value, economy)),
                     });
-                    businessUnits += on.Units[use];
+                    c.BusinessUnits += on.Units[use];
                 }
             }
-            int fullBusinessStreets = businessTargets.Count;
-            businessTargets = Thin(businessTargets, MaxBusinessTargets, checks);
-            Dictionary<(Entity, int), List<double>>? businessBids = null;
-            int businessBidders = 0;
-            if (businessTargets.Count > 0)
+            c.FullBusinessStreets = c.BusinessTargets.Count;
+            c.BusinessTargets = Thin(c.BusinessTargets, MaxBusinessTargets, checks);
+            c.Priced += c.BusinessTargets.Count;
+            var premises = business.Build(c.Frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+            if (c.BusinessTargets.Count > 0) c.BusinessBids = business.StreetBids(premises, c.BusinessTargets, out c.BusinessBidders);
+            // What each company has left before rent, where its accounts are read.
+            c.Books = new Dictionary<Entity, BusinessBook.CompanyRecord>();
+            foreach (var r in business.Book.Records) if (r.HasLedger) c.Books[r.Entity] = r;
+            c.Stage++;
+        }
+
+        // One group of recorded seekers bids for the full home streets: each household
+        // for every street whose home it would rather have at the rent there now.
+        private void HouseholdBids(Check c)
+        {
+            if (c.HomeTargets.Count == 0) { c.Slice = 0; c.Stage++; EndBids(c); return; }
+            c.Prepared ??= housing.Prepare(c.HomeTargets, c.Economy);
+            // A different group at every look: where the counting of the recorded seekers
+            // starts moves on by the golden ratio, so the groups spread over all of them.
+            double offset = (checks * (double)Slices + c.Slice) * 0.6180339887498949;
+            var view = c.Prepared == null ? null : housing.Build(c.Economy, offset - Math.Floor(offset), c.FirstHomes);
+            if (view != null)
             {
-                premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
-                businessBids = business.StreetBids(premises, businessTargets, out businessBidders);
+                c.FirstHomes ??= view;
+                c.HomeBidsMade += housing.StreetBids(view, c.Prepared!, c.HomeBids, 1.0);
+                c.HomeLooks++; c.CanBid += view.CanBid; c.HeldByOutside += view.HeldByOutside;
+                c.SeekersLooked += view.Seekers.Count; c.SeekerWeight += view.Weight;
+                // Only the highest bids on a street can matter: as many as its homes at
+                // every look. The rest are dropped as they come.
+                foreach (var kv in c.HomeBids)
+                    if (c.Units.TryGetValue(kv.Key, out var on) && kv.Value.Kept > 2 * on.Units[0] * Slices + 64)
+                        kv.Value.Trim(on.Units[0] * Slices);
             }
-            priced += businessTargets.Count;
+            if (NextSlice(c)) EndBids(c);
+        }
+
+        private void EndBids(Check c)
+        {
+            // Each group stood for the city's seekers; together each counts its share.
+            foreach (var book in c.HomeBids.Values) book.Scale(1.0 / Math.Max(1, c.HomeLooks));
+            c.StreetKeys = streets.Keys.ToArray();
+            costs.Refresh(simulation.frameIndex);
+        }
+
+        private void StepStreets(Check c)
+        {
+            var em = EntityManager;
+            var rules = c.Rules;
+            var economy = c.Economy;
+            var workers = GetComponentLookup<Worker>(true);
+            var citizens = GetComponentLookup<Citizen>(true);
+            var health = GetComponentLookup<HealthProblem>(true);
+            var students = GetComponentLookup<Game.Citizens.Student>(true);
+            var rates = taxes.GetTaxRates();
             var nextBusinessBid = new int[4];
-            var homeLike = homeTargets.ToDictionary(t => t.Street, t => t);
-            int cleared = 0;
-            foreach (var entry in streets)
+            var (from, to) = Range(c.StreetKeys.Length, c.Slice);
+            for (int k = from; k < to; k++)
             {
-                var street = entry.Value;
-                units.TryGetValue(entry.Key, out var u);
-                List<double>? streetHomeBids = null;
+                var key = c.StreetKeys[k];
+                if (!streets.TryGetValue(key, out var street)) continue;
+                c.Units.TryGetValue(key, out var u);
+                MarketLandValue.WeightedBids? homeBook = null;
+                c.HomeBids.TryGetValue(key, out homeBook);
                 double weighted = 0, weight = 0;
                 bool someEmpty = false, emptyCounts = false;
                 if (u != null)
@@ -479,13 +598,11 @@ namespace SpatialDemand.Mod
                     emptyCounts = someEmpty && street.EmptyDays + 1 >= rules.EmptyDaysBeforeStepDown;
                     // The bids for homes on this street, highest first, each set against one
                     // home: a street with ten homes needs ten bidders to be pulled up in full.
-                    List<double>? onThisStreet = null;
-                    homeBids?.TryGetValue(entry.Key, out onThisStreet);
-                    streetHomeBids = onThisStreet;
                     int nextBid = 0;
                     // Every unit pulls on the street, weighted by the rent it stands for.
                     foreach (var (building, prefab, use, n) in u.Buildings)
                     {
+                        if (!em.Exists(building) || !em.HasBuffer<Renter>(building)) continue;
                         double rent = Math.Max(1, GameReads.RentPerUnit(em, prefab, (float)street.Value, economy));
                         bool fills = u.Occupied[use] >= u.Units[use];
                         var renters = em.GetBuffer<Renter>(building, true);
@@ -505,22 +622,16 @@ namespace SpatialDemand.Mod
                                     // The game lets it stay while the rent is below its income; the home's bills come first.
                                     canPay = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates) - bills;
                                 }
-                                bid = use == 0 && onThisStreet != null && nextBid < onThisStreet.Count ? onThisStreet[nextBid++] * rent : (double?)null;
+                                var ratio = use == 0 ? homeBook?.At(nextBid++) : null;
+                                if (ratio.HasValue) bid = ratio.Value * rent;
                             }
                             else if (em.HasComponent<CompanyData>(renter))
                             {
-                                if (books == null)
-                                {
-                                    premises ??= business.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
-                                    books = new Dictionary<Entity, BusinessBook.CompanyRecord>();
-                                    foreach (var r in business.Book.Records) if (r.HasLedger) books[r.Entity] = r;
-                                }
-                                // What the company has left before rent, where its accounts are read.
-                                if (books.TryGetValue(renter, out var record)) canPay = record.Ledger.Gross;
+                                if (c.Books != null && c.Books.TryGetValue(renter, out var record)) canPay = record.Ledger.Gross;
                                 // The bids for premises of this use on this street, highest first,
                                 // each set against one unit. A shop inside a building of homes has
                                 // no bid worked out.
-                                if (use != 0 && businessBids != null && businessBids.TryGetValue((entry.Key, use), out var forUse) && nextBusinessBid[use] < forUse.Count)
+                                if (use != 0 && c.BusinessBids != null && c.BusinessBids.TryGetValue((key, use), out var forUse) && nextBusinessBid[use] < forUse.Count)
                                     bid = forUse[nextBusinessBid[use]++] * rent;
                             }
                             weighted += rent * MarketLandValue.UnitPull(true, rent, fills, bid, canPay);
@@ -535,77 +646,117 @@ namespace SpatialDemand.Mod
                 }
                 street.EmptyDays = someEmpty ? street.EmptyDays + 1 : 0;
                 var (value, step, reason) = MarketLandValue.StepByPull(street.Value, weighted, weight, u?.Building ?? 0, rules);
-                // A full home street with more bidders than homes goes toward the rent its
-                // Nth highest bid would pay, N its homes: the more bid above the rent, the
-                // further it goes.
-                if (u != null && streetHomeBids != null && homeLike.TryGetValue(entry.Key, out var target))
+                // A full home street with at least as many bidders as homes goes toward the
+                // rent its Nth highest bid would pay, N its homes: the more bid above the
+                // rent, and the more bidders, the further it goes.
+                if (u != null && homeBook != null && c.HomeLike.TryGetValue(key, out var target) && Standing(em, target.Like))
                 {
-                    double? clearing = MarketLandValue.ClearingBid(streetHomeBids, u.Units[0]);
+                    double? clearing = homeBook.Clearing(u.Units[0]);
                     if (clearing.HasValue)
                     {
+                        c.ClearingRatios.Add(clearing.Value);
                         var prefab = em.GetComponentData<PrefabRef>(target.Like).m_Prefab;
                         double atZero = GameReads.RentPerUnit(em, prefab, 0, economy);
                         double perValue = (GameReads.RentPerUnit(em, prefab, 1000, economy) - atZero) / 1000;
                         double next = MarketLandValue.TowardClearing(Math.Min(rules.Max, Math.Max(rules.Min, street.Value)), target.Rent, clearing.Value * target.Rent, atZero, perValue, rules.Max);
-                        if (next > value) { value = next; step = LandValueStep.Up; reason = "toward-clearing-bid"; cleared++; }
+                        if (next > value) { value = next; step = LandValueStep.Up; reason = "toward-clearing-bid"; c.Cleared++; }
                     }
                 }
-                if (weight > 0) { pullSum += weighted / weight; weighed++; }
-                reasons.TryGetValue(reason, out int count); reasons[reason] = count + 1;
-                if (step == LandValueStep.Up) up++; else if (step == LandValueStep.Down) down++; else held++;
+                if (weight > 0) { c.PullSum += weighted / weight; c.Weighed++; }
+                c.Reasons.TryGetValue(reason, out int count); c.Reasons[reason] = count + 1;
+                if (step == LandValueStep.Up) c.Up++; else if (step == LandValueStep.Down) c.Down++; else c.Held++;
                 street.Value = value;
-                street.LastStep = frame;
+                street.LastStep = c.Frame;
                 street.Last = step;
                 street.HasUnits = u != null && u.Total > 0;
-            }
-            // How the bids for homes fell, for the log.
-            string homeBidsText = "";
-            if (homeBids != null)
-            {
-                var all = homeBids.Values.SelectMany(v => v).OrderBy(v => v).ToList();
-                homeBidsText = all.Count == 0
-                    ? $"no household bids for a home on any of {homeTargets.Count} full home streets{(fullHomeStreets > homeTargets.Count ? $" looked at of {fullHomeStreets}" : "")}; "
-                    : $"{all.Count} households bid for a home on {homeBids.Count} of {homeTargets.Count} full home streets{(fullHomeStreets > homeTargets.Count ? $" looked at of {fullHomeStreets}" : "")}, {homeBids.Values.Max(v => v.Count)} on the one with most" +
-                      (homes != null && homes.Weight > 1 ? $" (each seeker looked at stands for {homes.Weight:F1})" : "") + "; " +
-                      $"bids from {all[0]:F2} to {all[all.Count - 1]:F2} times the rent there, middle {all[all.Count / 2]:F2}; ";
-                if (all.Count > 0)
+                if (c.Apply && em.Exists(key) && em.HasComponent<LandValue>(key))
                 {
-                    // The street most households bid for, to follow from check to check.
-                    var most = homeBids.OrderByDescending(kv => kv.Value.Count).First();
+                    var lv = em.GetComponentData<LandValue>(key);
+                    if (Math.Abs(lv.m_LandValue - value) > 0.01) { lv.m_LandValue = (float)value; em.SetComponentData(key, lv); }
+                }
+            }
+            NextSlice(c);
+        }
+
+        private void Report(Check c)
+        {
+            var em = EntityManager;
+            var units = c.Units;
+            string homeBidsText = "";
+            if (c.HomeTargets.Count > 0)
+            {
+                string lookedAt = c.FullHomeStreets > c.HomeTargets.Count ? $" looked at of {c.FullHomeStreets}" : "";
+                if (c.HomeBids.Count == 0)
+                    homeBidsText = $"no household bids for a home on any of {c.HomeTargets.Count} full home streets{lookedAt} ({c.SeekersLooked} seekers looked at in {c.HomeLooks} groups); ";
+                else
+                {
+                    var ratios = c.ClearingRatios.OrderBy(v => v).ToList();
+                    var most = c.HomeBids.OrderByDescending(kv => kv.Value.Households).First();
+                    homeBidsText = $"{c.SeekersLooked} seekers looked at in {c.HomeLooks} groups, each standing for {(c.HomeLooks > 0 ? c.SeekerWeight / c.HomeLooks / c.HomeLooks : 0):F1} households; {c.HomeBidsMade} bids by them for homes on {c.HomeBids.Count} of {c.HomeTargets.Count} full home streets{lookedAt}; " +
+                        (ratios.Count == 0 ? "no street had as many bidders as homes; "
+                                           : $"{ratios.Count} streets had at least as many bidders as homes, the Nth highest bid there from {ratios[0]:F2} to {ratios[ratios.Count - 1]:F2} times the rent, middle {ratios[ratios.Count / 2]:F2}; ");
                     if (streets.TryGetValue(most.Key, out var favoured) && units.TryGetValue(most.Key, out var there))
-                        homeBidsText += $"the street with most (segment {most.Key.Index}) has {there.Units[0]} homes, land value {favoured.Value:F1} after this check, its bids from {most.Value[most.Value.Count - 1]:F2} to {most.Value[0]:F2} times the rent; ";
+                        homeBidsText += $"the street with most bidders (segment {most.Key.Index}) has {there.Units[0]} homes and {most.Value.Households:F0} households bidding, the highest {most.Value.Highest:F2} times the rent, land value {favoured.Value:F1} after this check; ";
                 }
             }
             string businessText = "";
-            if (businessTargets.Count > 0)
+            if (c.BusinessTargets.Count > 0)
             {
-                var all = businessBids == null ? new List<double>() : businessBids.Values.SelectMany(v => v).OrderBy(v => v).ToList();
-                businessText = $"business premises: {businessTargets.Count} full streets of them{(fullBusinessStreets > businessTargets.Count ? $" looked at of {fullBusinessStreets}" : "")}, {businessUnits} units in all; " +
+                var all = c.BusinessBids == null ? new List<double>() : c.BusinessBids.Values.SelectMany(v => v).OrderBy(v => v).ToList();
+                businessText = $"business premises: {c.BusinessTargets.Count} full streets of them{(c.FullBusinessStreets > c.BusinessTargets.Count ? $" looked at of {c.FullBusinessStreets}" : "")}, {c.BusinessUnits} units in all; " +
                     (all.Count == 0 ? "no company looking for premises bids for any; "
-                                    : $"{businessBidders} companies looking for premises bid, on {businessBids!.Count} of them, from {all[0]:F2} to {all[all.Count - 1]:F2} times the rent there, each set against one unit; ");
+                                    : $"{c.BusinessBidders} companies looking for premises bid, on {c.BusinessBids!.Count} of them, from {all[0]:F2} to {all[all.Count - 1]:F2} times the rent there, each set against one unit; ");
             }
+            var homes = c.FirstHomes;
             // Beside the game's own value, for the log.
             double gameSum = 0, marketSum = 0; int n2 = 0;
             foreach (var s in streets)
             {
-                if (!units.ContainsKey(s.Key)) continue;
+                if (!units.ContainsKey(s.Key) || !em.Exists(s.Key)) continue;
                 gameSum += GameReads.LandValueOf(em, s.Key); marketSum += s.Value.Value; n2++;
             }
-            Mod.Log.Info($"market-land-value check {(apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {up}, down {down}, held {held}; " +
-                         $"one more unit priced for {priced} uses that fill their street; {cleared} home streets stepped toward the rent their bidders would clear at; average pull on {weighed} streets with units {(weighed > 0 ? pullSum / weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
+            Mod.Log.Info($"market-land-value check {(c.Apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {c.Up}, down {c.Down}, held {c.Held}; " +
+                         $"one more unit priced for {c.Priced} uses that fill their street; {c.Cleared} home streets stepped toward the rent their bidders would clear at; average pull on {c.Weighed} streets with units {(c.Weighed > 0 ? c.PullSum / c.Weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
                          homeBidsText + businessText +
                          (homes != null ? $"homes valued by the game's score plus wellbeing from spare income: the typical home among {homes.Residents} residents looked at " +
                                           (homes.Typical.HasValue ? $"scores {homes.Typical.Value.Score:F0} and costs {homes.Typical.Value.Cost:F0} a day" : "is not known") +
                                           $"; the world outside is taken to offer happiness {homes.Valuation.OutsideHappiness:F0}" +
                                           (homes.ResidentsOnAverage.HasValue ? $", residents are at {homes.ResidentsOnAverage.Value.Happiness:F0} on average with homes worth {homes.ResidentsOnAverage.Value.Worth:F0} to them, so a household with no home bids until a home is worth {homes.Valuation.LeaveWorth(new HomeSeeker(), homes.ResidentsOnAverage) ?? 0:F0} to it" : "") +
-                                          $"; of {homes.CanBid} seekers that can bid, {homes.HeldByOutside} are held by the world outside and the rest by another home here, middle happiness of seekers {homes.MiddleHappiness:F0}; " : "") +
+                                          $"; of {c.CanBid} seekers that can bid, {c.HeldByOutside} are held by the world outside and the rest by another home here, middle happiness of seekers in the first group {homes.MiddleHappiness:F0}; " : "") +
                          $"average on built streets: market {(n2 > 0 ? marketSum / n2 : 0):F1}, game {(n2 > 0 ? gameSum / n2 : 0):F1}; " +
-                         $"reasons {string.Join(", ", reasons.Select(r => r.Key + "=" + r.Value))}; {timer.Elapsed.TotalMilliseconds:F0} ms");
-            foreach (var s in streets.Where(s => units.ContainsKey(s.Key)).OrderByDescending(s => units[s.Key].Total).Take(3))
+                         $"reasons {string.Join(", ", c.Reasons.Select(r => r.Key + "=" + r.Value))}; " +
+                         $"{c.Milliseconds:F0} ms over {c.Updates + 1} updates and {unchecked(simulation.frameIndex - c.Frame)} frames, the longest {c.Longest:F1} ms");
+            foreach (var s in streets.Where(s => units.ContainsKey(s.Key) && em.Exists(s.Key)).OrderByDescending(s => units[s.Key].Total).Take(3))
             {
                 var u = units[s.Key];
                 Mod.Log.Info($"  segment {s.Key.Index}: homes {u.Occupied[0]}/{u.Units[0]}, shops {u.Occupied[1]}/{u.Units[1]}, industry {u.Occupied[2]}/{u.Units[2]}, offices {u.Occupied[3]}/{u.Units[3]} taken, building {u.Building}, empty days {s.Value.EmptyDays}; market {s.Value.Value:F1}, game {GameReads.LandValueOf(em, s.Key):F1}");
             }
+        }
+    }
+
+    // Moves the market land value check along a little at a time, every 16 frames.
+    public partial class MarketLandValueStepper : GameSystemBase
+    {
+        private MarketLandValueSystem capability = null!;
+        private bool stopped;
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => 16;
+        protected override void OnCreate()
+        {
+            base.OnCreate();
+            capability = World.GetOrCreateSystemManaged<MarketLandValueSystem>();
+        }
+        protected override void OnUpdate()
+        {
+            if (stopped) return;
+            long started = Timing.Start();
+            try { capability.ContinueCheck(); }
+            catch (Exception error)
+            {
+                // Like a fault in a capability: stop for the session and say so once.
+                stopped = true;
+                Mod.Log.Error(error, "market-land-value stopped its checks for this session; streets keep the values they have");
+            }
+            finally { Timing.Stop("market-land-value check", started); }
         }
     }
 }

@@ -12,7 +12,7 @@ namespace SpatialDemand.Mod
     {
         private sealed class Stat { public long Ticks, Longest; public int Calls; }
         private static readonly Dictionary<string, Stat> Stats = new Dictionary<string, Stat>();
-        internal const string Part = "judging: ", Placing = "placing: ";
+        internal const string Part = "judging: ", Placing = "placing: ", LandValue = "land value check: ", Book = "business book: ";
         private static uint lastFrame;
         private static long lastStamp = Stopwatch.GetTimestamp();
 
@@ -26,6 +26,9 @@ namespace SpatialDemand.Mod
             if (ticks > s.Longest) s.Longest = ticks;
         }
 
+        private static bool IsPart(string name) =>
+            name.StartsWith(Part) || name.StartsWith(Placing) || name.StartsWith(LandValue) || name.StartsWith(Book);
+
         public static void Report(uint frame)
         {
             if (unchecked(frame - lastFrame) < 16384) return;
@@ -35,10 +38,10 @@ namespace SpatialDemand.Mod
             bool first = lastFrame == 0;
             lastFrame = frame; lastStamp = now;
             if (Stats.Count == 0) return;
-            // Names that start with "judging: " or "placing: " are parts of the time of
-            // the systems that judge proposals or place companies, shown so the parts
-            // can be told apart, not added again.
-            double total = Stats.Where(s => !s.Key.StartsWith(Part) && !s.Key.StartsWith(Placing)).Sum(s => s.Value.Ticks) / perMs;
+            // Names that start with "judging: ", "placing: ", "land value check: " or
+            // "business book: " are parts of the time of other entries, shown so the
+            // parts can be told apart, not added again.
+            double total = Stats.Where(s => !IsPart(s.Key)).Sum(s => s.Value.Ticks) / perMs;
             if (!first)
                 Mod.Log.Info($"timing over {frames} frames in {seconds:F0} s of play: the mod's work took {total:F0} ms in all ({(seconds > 0 ? total / (seconds * 10) : 0):F1}% of the time); " +
                              string.Join("; ", Stats.OrderByDescending(s => s.Value.Ticks).Select(s =>

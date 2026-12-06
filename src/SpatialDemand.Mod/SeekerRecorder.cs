@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Colossal.Serialization.Entities;
@@ -217,15 +218,17 @@ namespace SpatialDemand.Mod
 
         // The recorded seekers, most recent first. Where there are more than the limit,
         // every so-many-th of them, so that those looked at are households from the
-        // whole window and each stands for the same number.
-        public List<Seeker> Recent(int limit)
+        // whole window and each stands for the same number. offset, from 0 to 1, moves
+        // where the counting starts, so that different looks see different households.
+        public List<Seeker> Recent(int limit, double offset = 0)
         {
             if (recent.Count <= limit) return recent.Values.OrderByDescending(s => s.Frame).ToList();
             var all = new Seeker[recent.Count];
             recent.Values.CopyTo(all, 0);
             var sample = new List<Seeker>(limit);
             double step = all.Length / (double)limit;
-            for (int i = 0; i < limit; i++) sample.Add(all[(int)(i * step)]);
+            offset -= Math.Floor(offset);
+            for (int i = 0; i < limit; i++) sample.Add(all[Math.Min(all.Length - 1, (int)((i + offset) * step))]);
             return sample.OrderByDescending(s => s.Frame).ToList();
         }
     }

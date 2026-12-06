@@ -101,7 +101,8 @@ namespace SpatialDemand.Mod
             if (homesView == null || unchecked(frame - homesViewFrame) >= HomesViewFrames)
             {
                 long started = Timing.Start();
-                homesView = housing.Build(economy);
+                // A different set of recorded seekers at each read, where there are more than are looked at.
+                homesView = housing.Build(economy, frame / HomesViewFrames * 0.6180339887498949);
                 homesViewFrame = frame;
                 Timing.Stop(Timing.Part + "reading homes", started);
             }

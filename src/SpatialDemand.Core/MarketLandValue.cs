@@ -101,6 +101,70 @@ namespace SpatialDemand.Core
         public static double? ClearingBid(IReadOnlyList<double> bidsHighestFirst, int homes) =>
             homes > 0 && bidsHighestFirst.Count >= homes ? bidsHighestFirst[homes - 1] : (double?)null;
 
+        // The bids for one street's homes, each counting for as many households as the
+        // household looked at stands for. Bids come in over several updates; only the
+        // highest are kept, as many as can matter.
+        public sealed class WeightedBids
+        {
+            private readonly List<(double bid, double weight)> list = new List<(double, double)>();
+            private bool sorted = true;
+            // Every household that bid, counted by weight, including bids no longer kept.
+            public double Households { get; private set; }
+
+            public int Kept => list.Count;
+            public double Highest { get { Sort(); return list.Count > 0 ? list[0].bid : double.NaN; } }
+
+            public void Add(double bid, double weight)
+            {
+                if (!(weight > 0) || double.IsNaN(bid)) return;
+                list.Add((bid, weight));
+                Households += weight;
+                sorted = false;
+            }
+
+            private void Sort()
+            {
+                if (sorted) return;
+                list.Sort((a, b) => b.bid.CompareTo(a.bid));
+                sorted = true;
+            }
+
+            // Drops the lower bids beyond the highest that together count for this many households.
+            public void Trim(double households)
+            {
+                Sort();
+                double sum = 0;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    sum += list[i].weight;
+                    if (sum >= households) { list.RemoveRange(i + 1, list.Count - i - 1); return; }
+                }
+            }
+
+            // Every weight times this, as when the bids were gathered over several looks.
+            public void Scale(double factor)
+            {
+                for (int i = 0; i < list.Count; i++) list[i] = (list[i].bid, list[i].weight * factor);
+                Households *= factor;
+            }
+
+            // The bid of the household k from the top, k counted from 0. Null if fewer bid.
+            public double? At(int k)
+            {
+                Sort();
+                double sum = 0;
+                foreach (var (bid, weight) in list)
+                {
+                    sum += weight;
+                    if (sum >= k + 1 - 1e-9) return bid;
+                }
+                return null;
+            }
+
+            // The Nth highest bid, N the number of homes; null where fewer bid than that.
+            public double? Clearing(int homes) => homes > 0 ? At(homes - 1) : (double?)null;
+        }
+
         // The land value one check takes a street to, toward the rent of its clearing bid:
         // half the way there, as a ratio of rents, so that it closes in on that rent without
         // passing it, however far above the rent the bids are. The game's rent is

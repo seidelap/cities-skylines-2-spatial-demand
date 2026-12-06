@@ -39,6 +39,9 @@ from the source snapshot in [references](references.md), not the current game.
   with the size of the city.** See "Built in 0.16" below.
 - **Version 0.17 adds two capabilities, both still being tuned:** business move-out
   by fit and job choice by pay and commute. See "Built in 0.17" below.
+- **Version 0.18 has each household bid on every home it would rather have, and
+  spreads the heavy checks over many updates as the game does.** See "Built in
+  0.18" below.
 - **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
   source. Systems live for the whole game session, so every capability and service
   now forgets the loaded city before another save loads. See
@@ -435,6 +438,46 @@ how they combine.
   A save made with the mod still loads without it: the game skips the data of a
   system it does not have. Only the diagnostics' tracking and the list of companies
   being kept waiting for a site still start again on a load.
+
+### Built in 0.18
+
+No new setting.
+
+- **Each household bids on every home it would rather have.** Before, a household
+  bid only for the one full street worth most to it, so households that agreed on
+  the best streets bid on 7 to 14 of 1,450 at a check and the rises spread a few
+  streets at a time. Now it bids on every full street whose home the game's score
+  ranks above what it gets otherwise and that is worth more to it at the rent there
+  now, staying counting for a little more as before. Its bid on each is the rent at
+  which that home would stop being worth more: the most it would pay.
+- **A bid counts by how much rent it would add, not by how much happier the move
+  would make the household.** The two reach nothing at the same rent, but only the
+  rent measures how far away that is. The game's wellbeing from spare money is flat
+  over a wide range and falls quickly after it, so a gain in happiness stays the same
+  as the rent rises and then drops at once: a street pushed by it would run past
+  its bidders. Happiness would also need a rate to turn it into rent, and the same
+  gain is worth little rent to a poor household and much to a rich one. The rent a
+  bid would add shrinks as the rent nears it, is in the street's own units, and is
+  capped by what the household can pay.
+- **A street still goes toward its Nth highest bid, half the way as a ratio of
+  rents.** More bidders, or bidders further above the rent, take it further; one
+  keen household moves a one-home street and no more. Adding bids together instead
+  would let many slightly keen households, or one household counted on hundreds of
+  streets, push a street past what any of them would pay.
+- **The land value check is spread over about 50 updates, 16 frames apart.** It
+  had taken up to a second in one frame. The buildings are read a sixteenth at a
+  time; households bid in 16 groups of up to 300 recorded seekers, each group
+  starting its count of the record at a different place (by the golden ratio), so a
+  check sees up to 4,800 households instead of the same 300; and the streets step a
+  sixteenth at a time. Each bid counts for its seeker's share of all the recorded
+  seekers, kept as a weight rather than copies.
+- **Company exit looks at a sixteenth of the companies at each update,** picked by
+  their number, as the game does: each is still looked at 16 times a day, and at
+  most four leave in a sixteenth of a day.
+- **Construction reads a different group of recorded seekers each time** it reads
+  the market of homes, where there are more than it looks at.
+- **The log times reading the companies' accounts and the sites,** which a
+  business-sites pass, company entry or company exit sets off when they are due.
 
 ### Built in 0.17
 

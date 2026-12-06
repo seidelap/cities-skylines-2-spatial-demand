@@ -34,6 +34,7 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateBefore<BusinessSitesIndustrialPass, IndustrialFindPropertySystem>(SystemUpdatePhase.GameSimulation);
             // Capability: market land value, beside the game's land value update.
             updateSystem.UpdateBefore<MarketLandValueSystem, LandValueSystem>(SystemUpdatePhase.GameSimulation);
+            updateSystem.UpdateAfter<MarketLandValueStepper, MarketLandValueSystem>(SystemUpdatePhase.GameSimulation);
             // Capability: construction by fill price, plus the pair that bypasses the bars.
             updateSystem.UpdateBefore<ConstructionBypassSystem, ZoneSpawnSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAfter<ConstructionBypassRestoreSystem, ZoneSpawnSystem>(SystemUpdatePhase.GameSimulation);
@@ -67,7 +68,7 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
 
             var s = Settings;
-            Log.Info($"Spatial Demand 0.17.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+            Log.Info($"Spatial Demand 0.18.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
                      $"company entry {s.CompanyEntry}, company exit {s.CompanyExit}, job choice {s.JobChoice}, trade prices {s.TradePrices}, local wages {s.LocalWages} (experimental), local demand view {s.LocalDemandView}, site records {s.SiteRecords}, prediction check {s.PredictionCheck}.");
         }

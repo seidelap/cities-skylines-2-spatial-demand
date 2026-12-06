@@ -130,7 +130,8 @@ namespace SpatialDemand.Core
         // Null if it would not offer anything: it is supported and pays with money it
         // does not have, it cannot afford the home, or the home is no better for it
         // even free. With nothing to compare against it offers all it can pay.
-        public double? Bid(HomeSeeker seeker, double score, double bills, double? reference, double maxRent)
+        // knownBelow is a rent already known to leave the home better: the search starts there.
+        public double? Bid(HomeSeeker seeker, double score, double bills, double? reference, double maxRent, double knownBelow = 0)
         {
             if (seeker.NeedsSupport) return null;
             double cap = Math.Min(maxRent, Ceiling(seeker, bills));
@@ -139,7 +140,7 @@ namespace SpatialDemand.Core
             double target = reference.Value;
             if (!(Total(seeker, score, bills) > target)) return null;
             if (Total(seeker, score, bills + cap) >= target) return cap;
-            double lo = 0, hi = cap;
+            double lo = Math.Max(0, Math.Min(knownBelow, cap)), hi = cap;
             for (int i = 0; i < 40; i++)
             {
                 double mid = 0.5 * (lo + hi);
@@ -220,12 +221,13 @@ namespace SpatialDemand.Core
             return result;
         }
 
-        // Bids for homes on full streets. Each household bids for one home at most: among
-        // the targets the game's score ranks above what it ends up with, the one worth
-        // most to it at that home's rent and bills now, and only if that is worth more
-        // than what it ends up with. Its bid is the rent at which that home would stop
-        // being worth more. So no household lifts more than one street, and every bid
-        // is above the rent now. Returns the bids on each target, highest first.
+        // Bids for homes on full streets. Each household bids for every one it would
+        // rather have, at the rent and bills such a home has now, than what it ends up
+        // with anyway (staying counts for a little more): the game's score must rank it
+        // higher, as the game moves a household only for a better-scoring home, and it
+        // must be worth more to the household at that rent. Its bid there is the rent
+        // at which that home would stop being worth more: the most it would pay. So
+        // every bid is above the rent now. Returns the bids on each target, highest first.
         public static List<double>[] Bids(IReadOnlyList<HomeSeeker> seekers, IReadOnlyList<HomeOutcome> outcomes,
             IReadOnlyList<double?> references, IReadOnlyList<HomeTarget> targets, Func<int, int, double> score,
             HomeValuation valuation, double maxRent)
@@ -236,19 +238,17 @@ namespace SpatialDemand.Core
             {
                 var seeker = seekers[h];
                 if (seeker.NeedsSupport) continue;
-                int best = -1;
-                double bestWorth = references[h] ?? double.NegativeInfinity, bestScore = 0;
+                var reference = references[h];
                 for (int t = 0; t < targets.Count; t++)
                 {
-                    if (!(targets[t].Rent < valuation.Ceiling(seeker, targets[t].Bills))) continue;
+                    var target = targets[t];
+                    if (!(target.Rent < valuation.Ceiling(seeker, target.Bills))) continue;
                     double s = score(h, t);
                     if (!(s > outcomes[h].Score)) continue;
-                    double worth = valuation.Total(seeker, s, targets[t].Rent + targets[t].Bills);
-                    if (worth > bestWorth) { bestWorth = worth; best = t; bestScore = s; }
+                    if (reference.HasValue && !(valuation.Total(seeker, s, target.Rent + target.Bills) > reference.Value)) continue;
+                    var bid = valuation.Bid(seeker, s, target.Bills, reference, maxRent, target.Rent);
+                    if (bid.HasValue && bid.Value > target.Rent) bids[t].Add(bid.Value);
                 }
-                if (best < 0) continue;
-                var bid = valuation.Bid(seeker, bestScore, targets[best].Bills, references[h], maxRent);
-                if (bid.HasValue && bid.Value > targets[best].Rent) bids[best].Add(bid.Value);
             }
             foreach (var list in bids) list.Sort((a, b) => b.CompareTo(a));
             return bids;

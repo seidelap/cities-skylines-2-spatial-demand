@@ -39,7 +39,7 @@ namespace SpatialDemand.Mod
         private const int ChecksPerDay = 16;
         // As the game: a quarter day below the limit.
         private const uint BelowFrames = 65536;
-        // At most this many companies leave at one check.
+        // At most this many companies leave in one round of checks (a sixteenth of a day).
         private const int MaxExitsPerCheck = 4;
         private const double GameLimit = -5000000;
 
@@ -51,7 +51,7 @@ namespace SpatialDemand.Mod
         private EntityQuery companies, economyQuery;
         private readonly Dictionary<Entity, Rolling> rolling = new Dictionary<Entity, Rolling>();
         private readonly Dictionary<Entity, uint> belowSince = new Dictionary<Entity, uint>();
-        private uint lastRollFrame = uint.MaxValue, lastCheck = uint.MaxValue, lastSummary;
+        private uint lastRollFrame = uint.MaxValue, lastSummary;
         private int? gameLimit;
         private long exits, wouldExit, judged, unjudged, belowNow;
 
@@ -76,8 +76,9 @@ namespace SpatialDemand.Mod
         protected override void ForgetCity()
         {
             rolling.Clear(); belowSince.Clear();
-            lastRollFrame = uint.MaxValue; lastCheck = uint.MaxValue;
+            lastRollFrame = uint.MaxValue;
             exits = wouldExit = judged = unjudged = belowNow = 0;
+            slice = 0; exitsThisRound = 0; belowThisRound = 0;
         }
         protected override void SwitchedOff() => ForgetCity();
 
@@ -144,16 +145,28 @@ namespace SpatialDemand.Mod
 
         public override void Maintain() { }
 
+        // As the game does: each update looks at a sixteenth of the companies, picked by
+        // their number, so every company is looked at 16 times a day and no update
+        // looks at them all.
+        private int slice, exitsThisRound;
+        private long belowThisRound;
+
         public override void Run(bool apply)
         {
             uint frame = simulation.frameIndex;
-            if (lastCheck != uint.MaxValue && unchecked(frame - lastCheck) < GameReads.FramesPerDay / ChecksPerDay) return;
-            lastCheck = frame;
             EntityManager.CompleteAllTrackedJobs();
             if (apply) SetGameLimit(true);
             var em = EntityManager;
             var economy = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>()).GetSingleton<EconomyParameterData>();
-            var view = market.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+            BusinessSiteMarket.View? view = null;
+            if (slice == 0)
+            {
+                exitsThisRound = 0; belowThisRound = 0;
+                foreach (var gone in rolling.Keys.Where(c => !em.Exists(c) || em.HasComponent<Deleted>(c)).ToList()) rolling.Remove(gone);
+                foreach (var gone in belowSince.Keys.Where(c => !em.Exists(c) || em.HasComponent<Deleted>(c)).ToList()) belowSince.Remove(gone);
+                // Reading the market keeps the companies' accounts current once a round.
+                view = market.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
+            }
             var book = market.Book;
 
             // Each company's day by the game's accounts, as last read, into its rolling year.
@@ -175,13 +188,10 @@ namespace SpatialDemand.Mod
             var resourceDatas = GetComponentLookup<ResourceData>(true);
             var layouts = GetBufferLookup<Game.Vehicles.LayoutElement>(true);
             var trucks = GetComponentLookup<Game.Vehicles.DeliveryTruck>(true);
-            int exitsNow = 0;
-            belowNow = 0;
-            var seen = new HashSet<Entity>();
             using (var entities = companies.ToEntityArray(Allocator.Temp))
                 foreach (var company in entities)
                 {
-                    seen.Add(company);
+                    if (company.Index % ChecksPerDay != slice) continue;
                     var prefab = em.GetComponentData<PrefabRef>(company).m_Prefab;
                     if (!em.HasComponent<WorkplaceData>(prefab)) continue;
                     bool hasProcess = em.HasComponent<IndustrialProcessData>(prefab);
@@ -196,13 +206,14 @@ namespace SpatialDemand.Mod
 
                     var renting = em.GetComponentData<PropertyRenter>(company);
                     string how;
+                    view ??= market.Build(frame, Mod.Settings?.NearbyRadiusMetres ?? 500, economy);
                     double limit = Limit(view, company, prefab, process, hasProcess, !industrial, renting, out how, out double expected, out double best, out double year);
                     if (worth >= limit) { belowSince.Remove(company); continue; }
-                    belowNow++;
+                    belowThisRound++;
                     if (!belowSince.TryGetValue(company, out uint since)) { belowSince[company] = frame; continue; }
                     if (!CompanyExit.BelowLongEnough(frame, since, BelowFrames)) continue;
-                    if (exitsNow >= MaxExitsPerCheck) continue;
-                    exitsNow++;
+                    if (exitsThisRound >= MaxExitsPerCheck) continue;
+                    exitsThisRound++;
                     string product = hasProcess ? process.m_Output.m_Resource.ToString() : "company";
                     Mod.Log.Info($"company-exit {(apply ? "moves out" : "would move out")} {(industrial ? "company" : "shop")} {product} company={GameReads.Id(company)} at site={GameReads.Id(renting.m_Property)}: " +
                                  $"worth {worth} below its limit {limit:F0} for {unchecked(frame - since) / (double)GameReads.FramesPerDay:F2} days ({how}; expected {expected:F0} a day, rolling year {year:F0}, best type there {best:F0} a day)");
@@ -215,13 +226,12 @@ namespace SpatialDemand.Mod
                     }
                     else wouldExit++;
                 }
-            foreach (var gone in rolling.Keys.Where(c => !seen.Contains(c)).ToList()) rolling.Remove(gone);
-            foreach (var gone in belowSince.Keys.Where(c => !seen.Contains(c)).ToList()) belowSince.Remove(gone);
+            if (++slice >= ChecksPerDay) { slice = 0; belowNow = belowThisRound; }
 
             if (unchecked(frame - lastSummary) >= 16384)
             {
                 lastSummary = frame;
-                Mod.Log.Info($"company-exit status mode={Mode}: {seen.Count} companies, {belowNow} below their limit now; judged by fit {judged}, by the game's own limit {unjudged}; " +
+                Mod.Log.Info($"company-exit status mode={Mode}: {companies.CalculateEntityCount()} companies, {belowNow} below their limit at the last full round; judged by fit {judged}, by the game's own limit {unjudged}; " +
                              $"moved out {exits}, would have moved out {wouldExit}");
             }
         }
