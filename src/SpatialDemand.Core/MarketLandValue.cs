@@ -102,13 +102,13 @@ namespace SpatialDemand.Core
             homes > 0 && bidsHighestFirst.Count >= homes ? bidsHighestFirst[homes - 1] : (double?)null;
 
         // The land value one check takes a street to, toward the rent of its clearing bid:
-        // half the way there, as a ratio of rents, so that it closes in on that rent without
-        // passing it, however far above the rent the bids are. The game's rent is
+        // half the way there in rent, so that the further the bids are above the rent the
+        // bigger the step, and it closes in on that rent without ever passing it. The game's rent is
         // rentAtZero + rentPerValue x land value. Never lower than the value now.
         public static double TowardClearing(double value, double rentNow, double clearingRent, double rentAtZero, double rentPerValue, double max)
         {
             if (!(rentNow > 0) || !(clearingRent > rentNow) || !(rentPerValue > 0)) return value;
-            double rent = rentNow * Math.Sqrt(clearingRent / rentNow);
+            double rent = rentNow + (clearingRent - rentNow) / 2;
             return Math.Min(max, Math.Max(value, (rent - rentAtZero) / rentPerValue));
         }
 
