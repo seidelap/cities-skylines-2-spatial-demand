@@ -511,8 +511,8 @@ of 200,000; neither is tuned yet (see the [in-game checks](in-game-checks.md)).
   landed on 8 of 578 full home streets, at 10 to 113 times the rent, while each
   street rose 5% a check at most and stopped at land value 300. A full home street
   with more bidders than homes now goes toward the rent its Nth highest bid would
-  pay (N its homes), half the way in rent each check, so it closes in on that rent
-  without passing it; the further the bids are above the rent, the bigger the step.
+  pay (N its homes), half the way as a ratio of rents each check, so it closes in
+  on that rent without passing it; more bidders above the rent take it further.
   The game's rent is linear in land value, so the land value for a rent is exact.
   The highest land value is now 10,000. Fewer bidders than homes, and every other
   street, move by the pull of their units as before.

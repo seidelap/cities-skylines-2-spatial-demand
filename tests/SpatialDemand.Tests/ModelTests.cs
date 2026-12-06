@@ -43,16 +43,16 @@ internal static class ModelTests
             Assert.Equal("at-the-highest", MarketLandValue.StepByPull(300, 1400, 1400, 0, rules).reason);
         });
 
-        test("a full home street goes half the way, in rent, toward its Nth highest bid", () =>
+        test("a full home street goes half the way, as a ratio of rents, toward its Nth highest bid", () =>
         {
             // Five homes, six bids: the fifth highest, 4 times the rent, clears the street.
             Assert.Equal(4.0, MarketLandValue.ClearingBid(new[] { 20.0, 9, 6, 5, 4, 1.5 }, 5));
             Assert.True(MarketLandValue.ClearingBid(new[] { 20.0, 9 }, 5) == null);
             // Rent 100 + 2 x land value; at land value 50 the rent is 200. Clearing at 800,
-            // half the way in rent is 500, which is land value 200.
-            Near(200, MarketLandValue.TowardClearing(50, 200, 800, 100, 2, 10000));
-            // The next check, from a rent of 500, goes to 650: it closes in, never past.
-            Near(275, MarketLandValue.TowardClearing(200, 500, 800, 100, 2, 10000));
+            // half the way as a ratio is 400, which is land value 150.
+            Near(150, MarketLandValue.TowardClearing(50, 200, 800, 100, 2, 10000));
+            // The next check, from a rent of 400, goes to 566: it closes in, never past.
+            Near((400 * Math.Sqrt(2) - 100) / 2, MarketLandValue.TowardClearing(150, 400, 800, 100, 2, 10000));
             Near(50, MarketLandValue.TowardClearing(50, 200, 150, 100, 2, 10000));
             Near(120, MarketLandValue.TowardClearing(50, 200, 800, 100, 2, 120));
         });
