@@ -24,26 +24,29 @@ namespace SpatialDemand.Mod
     // further: two and a half hours.
     public partial class CommuteTable : GameSystemBase
     {
+        // Time to work from each home street, by the street's index here, in the game's
+        // commute units; NaN for one not reached. A street added after the search has no
+        // time yet and counts as not reached until the row is searched again.
         public sealed class Row
         {
-            // Time to work from each home street reached, in the game's commute units.
-            public readonly Dictionary<Entity, float> ByStreet = new Dictionary<Entity, float>();
-            public uint Frame;
-            public double Units(Entity homeStreet) => ByStreet.TryGetValue(homeStreet, out float u) ? u : Beyond;
+            public float[] Times = Array.Empty<float>();
+            public double At(int index) => index >= 0 && index < Times.Length && !float.IsNaN(Times[index]) ? Times[index] : Beyond;
         }
 
         // A home street not reached within the search's reach.
         public const double Beyond = TravelTimeService.MaxUnits * 1.25;
-        // The home streets are read again this often, and a row is rebuilt from the
-        // search's answers at most this often.
-        private const uint StreetFrames = 4096, RowFrames = 8192;
+        // The home streets are read again this often.
+        private const uint StreetFrames = 4096;
 
         private SimulationSystem simulation = null!;
         private TravelTimeService travel = null!;
         private EntityQuery homes;
-        // Each home street with one finished home building on it to stand for it.
-        private readonly Dictionary<Entity, Entity> homeStreets = new Dictionary<Entity, Entity>();
+        // Each home street's index, and by index the finished home building that stands for
+        // it. A street keeps its index while the city is loaded, so rows stay in step; one
+        // that goes keeps its slot.
+        private readonly Dictionary<Entity, int> index = new Dictionary<Entity, int>();
         private readonly List<Entity> likes = new List<Entity>();
+        private Entity[] targets = Array.Empty<Entity>();
         private uint streetsFrame = uint.MaxValue;
         // The building a search from a work street starts at, and the rows by work street and car.
         private readonly Dictionary<Entity, Entity> origins = new Dictionary<Entity, Entity>();
@@ -68,33 +71,46 @@ namespace SpatialDemand.Mod
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
-            homeStreets.Clear(); likes.Clear(); origins.Clear(); rows.Clear();
+            index.Clear(); likes.Clear(); targets = Array.Empty<Entity>(); origins.Clear(); rows.Clear();
             streetsFrame = uint.MaxValue;
             Asked = Waited = 0;
         }
 
-        private void ReadStreets(uint frame)
+        private void ReadStreets()
         {
+            uint frame = simulation.frameIndex;
             if (streetsFrame != uint.MaxValue && unchecked(frame - streetsFrame) < StreetFrames) return;
             streetsFrame = frame;
             var em = EntityManager;
-            var seen = new HashSet<Entity>();
+            bool changed = false;
             using var entities = homes.ToEntityArray(Allocator.Temp);
             using var datas = homes.ToComponentDataArray<Building>(Allocator.Temp);
             for (int i = 0; i < entities.Length; i++)
             {
                 var street = datas[i].m_RoadEdge;
-                if (street == Entity.Null || !seen.Add(street)) continue;
-                // A street keeps the building that stood for it while that one stands, so
-                // that the searches already answered for it still count.
-                if (homeStreets.TryGetValue(street, out var was) && was != entities[i] && em.Exists(was) && !em.HasComponent<Deleted>(was)) continue;
-                homeStreets[street] = entities[i];
+                if (street == Entity.Null) continue;
+                if (!index.TryGetValue(street, out int at))
+                {
+                    index[street] = likes.Count;
+                    likes.Add(entities[i]);
+                    changed = true;
+                }
+                // A street keeps the building that stands for it while that one stands.
+                else if (!em.Exists(likes[at]) || em.HasComponent<Deleted>(likes[at]))
+                {
+                    likes[at] = entities[i];
+                    changed = true;
+                }
             }
-            var goneStreets = new List<Entity>();
-            foreach (var s in homeStreets.Keys) if (!seen.Contains(s)) goneStreets.Add(s);
-            foreach (var s in goneStreets) homeStreets.Remove(s);
-            likes.Clear();
-            likes.AddRange(homeStreets.Values);
+            // A new list for the searches asked from now on; those under way keep theirs.
+            if (changed) targets = likes.ToArray();
+        }
+
+        // A home street's index for Row.At; -1 for a street with no finished homes.
+        public int IndexOf(Entity homeStreet)
+        {
+            ReadStreets();
+            return index.TryGetValue(homeStreet, out int at) ? at : -1;
         }
 
         // The building a worker goes to: the premises of a company, or the workplace itself.
@@ -108,38 +124,26 @@ namespace SpatialDemand.Mod
         }
 
         // The times to work from every home street, for a workplace's building, with or
-        // without a car. False while the first search for its street is not answered yet:
-        // it is then asked for. An older row is used while a newer one is searched.
+        // without a car. False until the first search for its street is answered: it is
+        // then asked for. An older row is used while a newer one is searched.
         // Call from the main thread after completing jobs.
         public bool TryRow(Entity workBuilding, bool car, out Row row)
         {
             row = null!;
             var em = EntityManager;
             if (workBuilding == Entity.Null || !em.Exists(workBuilding) || !em.HasComponent<Building>(workBuilding)) return false;
-            uint frame = simulation.frameIndex;
-            ReadStreets(frame);
+            ReadStreets();
             var street = em.GetComponentData<Building>(workBuilding).m_RoadEdge;
             if (street == Entity.Null) return false;
             if (!origins.TryGetValue(street, out var origin) || !em.Exists(origin) || em.HasComponent<Deleted>(origin)) origins[street] = origin = workBuilding;
-            var key = (street, car);
-            rows.TryGetValue(key, out var kept);
-            if (kept != null && unchecked(frame - kept.Frame) < RowFrames) { row = kept; return true; }
             Asked++;
-            bool all = travel.TryGetMany(origin, likes, car, TravelTimeService.MaxUnits, out var units);
-            if (!all)
-            {
-                if (kept != null) { row = kept; return true; }
-                Waited++;
-                return false;
-            }
-            var fresh = new Row { Frame = frame };
-            foreach (var kv in homeStreets)
-                if (units.TryGetValue(kv.Value, out float u)) fresh.ByStreet[kv.Key] = u;
-            rows[key] = row = fresh;
+            if (!travel.TryGetRow(origin, targets, car, out var times) || times == null) { Waited++; return false; }
+            var key = (street, car);
+            if (!rows.TryGetValue(key, out row) || row.Times != times) rows[key] = row = new Row { Times = times };
             return true;
         }
 
-        public int HomeStreets => homeStreets.Count;
+        public int HomeStreets => index.Count;
         public int Rows => rows.Count;
 
         // What an hour of a job pays, for valuing the time spent commuting: the wage over
@@ -182,11 +186,12 @@ namespace SpatialDemand.Mod
 
         // What getting to work from a home street costs a household a day, as money: each
         // worker's trip valued as job choice values it.
-        public static double Cost(List<Commuter> commuters, Row[] rows, Entity homeStreet, double valueShare)
+        public double Cost(List<Commuter> commuters, Row[] rows, Entity homeStreet, double valueShare)
         {
             double sum = 0;
+            int at = commuters.Count > 0 ? IndexOf(homeStreet) : -1;
             for (int i = 0; i < commuters.Count; i++)
-                sum += HomeCommute.Trip(rows[i].Units(homeStreet), commuters[i].HourlyPay, valueShare);
+                sum += HomeCommute.Trip(rows[i].At(at), commuters[i].HourlyPay, valueShare);
             return sum;
         }
     }

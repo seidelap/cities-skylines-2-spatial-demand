@@ -415,7 +415,8 @@ namespace SpatialDemand.Mod
             public readonly List<HomeChooser> Choosers = new List<HomeChooser>();
             public HomeChooser Scratch = new HomeChooser();
             public readonly Dictionary<(int, int, int), double[]> ScoreRows = new Dictionary<(int, int, int), double[]>();
-            public readonly Dictionary<CommuteTable.Row, double[]> RowUnits = new Dictionary<CommuteTable.Row, double[]>();
+            // Each place's index in the commute table's rows.
+            public int[] RowIndex = Array.Empty<int>();
             public int Waiting, Supported, Homeless, Workers, Unplaced, Leaving;
             public HomeAuction.Market? Auction;
             public List<BusinessSiteMarket.StreetTarget> BusinessTargets = new List<BusinessSiteMarket.StreetTarget>();
@@ -618,6 +619,8 @@ namespace SpatialDemand.Mod
             if (NextSlice(c))
             {
                 c.HeldHomes = new double[c.Places.Count];
+                c.RowIndex = new int[c.Places.Count];
+                for (int t = 0; t < c.RowIndex.Length; t++) c.RowIndex[t] = commute.IndexOf(c.Places[t].Street);
                 int n = c.Places.Count;
                 c.Scratch = new HomeChooser
                 {
@@ -635,16 +638,6 @@ namespace SpatialDemand.Mod
             for (int t = 0; t < row.Length; t++) row[t] = HomeScoreAdapter.Score(c.Qualities[t], size, children, happiness);
             c.ScoreRows[key] = row;
             return row;
-        }
-
-        // The time to work from every place, for one workplace's row.
-        private static double[] Units(Check c, CommuteTable.Row row)
-        {
-            if (c.RowUnits.TryGetValue(row, out var units)) return units;
-            units = new double[c.Places.Count];
-            for (int t = 0; t < units.Length; t++) units[t] = row.Units(c.Places[t].Street);
-            c.RowUnits[row] = units;
-            return units;
         }
 
         // The sampled households, a few milliseconds' worth at a time: each with what every
@@ -714,9 +707,9 @@ namespace SpatialDemand.Mod
                 Array.Clear(sc.Commutes, 0, places);
                 for (int w = 0; w < commuters.Count; w++)
                 {
-                    var units = Units(c, rows[w]);
+                    var row = rows[w];
                     double pay = commuters[w].HourlyPay;
-                    for (int t = 0; t < places; t++) sc.Commutes[t] += HomeCommute.Trip(units[t], pay, c.ValueShare);
+                    for (int t = 0; t < places; t++) sc.Commutes[t] += HomeCommute.Trip(row.At(c.RowIndex[t]), pay, c.ValueShare);
                 }
                 var seeker = new HomeSeeker
                 {

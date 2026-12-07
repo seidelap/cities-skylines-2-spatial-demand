@@ -103,7 +103,16 @@ namespace SpatialDemand.Mod
             public float Cost;
             public uint Frame;
         }
-        private struct ManyAsked { public HomeKey Key; public List<Entity> Places; public float Cost; public uint Frame; public bool Together; }
+        private struct ManyAsked { public HomeKey Key; public List<Entity> Places; public float Cost; public uint Frame; public bool Together; public Entity[]? Row; }
+        // Rows: one search from a building to a fixed list of places, kept only as one time
+        // a place in the list's order (NaN for one not reached). The commute table asks
+        // for these, from a workplace to a home on every home street; a city has thousands,
+        // so nothing else is kept for them.
+        private sealed class RowAnswer { public float[] Units = Array.Empty<float>(); public uint Frame; }
+        private readonly Dictionary<HomeKey, RowAnswer> rowAnswers = new Dictionary<HomeKey, RowAnswer>();
+        private readonly Dictionary<HomeKey, Entity[]> wantedRows = new Dictionary<HomeKey, Entity[]>();
+        private readonly HashSet<HomeKey> rowsBusy = new HashSet<HomeKey>();
+        private long askedRows, answeredRows;
         private readonly Dictionary<HomeKey, (HashSet<Entity> Places, float Cost)> wantedTogether = new Dictionary<HomeKey, (HashSet<Entity>, float)>();
         private readonly HashSet<HomeKey> togetherAsked = new HashSet<HomeKey>();
         // A search from a workplace to every home street returns a result for each lane in
@@ -133,7 +142,8 @@ namespace SpatialDemand.Mod
             return SpatialDemand.Core.JobChoice.FloorUnits(metres, FastestLimit);
         }
         private EntityQuery carLanes, trackLanes;
-        private readonly Queue<(HomeKey Key, bool Together)> lineMany = new Queue<(HomeKey, bool)>();
+        // What is in line: a person's places (0), places timed together (1), or a row (2).
+        private readonly Queue<(HomeKey Key, int Kind)> lineMany = new Queue<(HomeKey, int)>();
         private readonly Dictionary<Entity, ManyAsked> waitingMany = new Dictionary<Entity, ManyAsked>();
         private readonly Stack<Entity> spareMany = new Stack<Entity>();
         private bool madeMany;
@@ -177,6 +187,7 @@ namespace SpatialDemand.Mod
             FastestLimit = 0;
             known.Clear(); waiting.Clear(); busy.Clear(); inLine.Clear(); leftFromSave.Clear(); spare.Clear(); made = false;
             reached.Clear(); wantedMany.Clear(); lineMany.Clear(); waitingMany.Clear(); spareMany.Clear(); madeMany = false;
+            rowAnswers.Clear(); wantedRows.Clear(); rowsBusy.Clear(); askedRows = answeredRows = 0;
             askedMany = answeredMany = placesMany = resultsMany = reachedMany = gaveUpMany = waitFramesMany = 0;
             asked = answered = none = gaveUp = waitFrames = 0;
         }
@@ -274,6 +285,7 @@ namespace SpatialDemand.Mod
                 }
                 known.Clear(); busy.Clear(); inLine.Clear();
                 reached.Clear(); wantedMany.Clear(); lineMany.Clear();
+                rowAnswers.Clear(); wantedRows.Clear(); rowsBusy.Clear();
                 return;
             }
             if (waiting.Count > 0)
@@ -328,6 +340,8 @@ namespace SpatialDemand.Mod
             {
                 lastSummary = frame;
                 foreach (var old in reached.Where(kv => unchecked(frame - kv.Value.Frame) >= DropFrames).Select(kv => kv.Key).ToList()) reached.Remove(old);
+                if (askedRows > 0)
+                    Mod.Log.Info($"travel times, rows: {rowAnswers.Count} kept, {rowAnswers.Values.Sum(a => (long)a.Units.Length)} times in all; asked {askedRows}, answered {answeredRows}; {rowsBusy.Count} asked and not answered yet");
                 if (askedMany > 0)
                     Mod.Log.Info($"travel times, one search a person: {reached.Count} homes known; asked the game {askedMany} times for {placesMany} places in all, answered {answeredMany} " +
                                  $"with {resultsMany} results ({reachedMany} places reached), gave up on {gaveUpMany}; an answer took {(answeredMany > 0 ? waitFramesMany / (double)answeredMany : 0):F0} frames on average; " +
@@ -383,13 +397,34 @@ namespace SpatialDemand.Mod
             if (!wantedTogether.TryGetValue(key, out var want))
             {
                 if (lineMany.Count >= MaxInLine) return covers;
-                lineMany.Enqueue((key, true));
+                lineMany.Enqueue((key, 1));
                 want = (new HashSet<Entity>(), 0f);
             }
             want.Places.UnionWith(buildings);
             want.Cost = Math.Max(want.Cost, cost);
             wantedTogether[key] = want;
             return covers;
+        }
+
+        // A row: the times from a building to each of these places, in their order, searched
+        // as far as MaxUnits; NaN where a place was not reached. Units is the last answer
+        // (which may be for a shorter list, from before places were added); null until there
+        // is one. An answer half a day old, or for fewer places, is asked for again while
+        // the old one goes on being used. The list must not be changed after it is given.
+        public bool TryGetRow(Entity fromBuilding, Entity[] places, bool car, out float[]? units)
+        {
+            var key = new HomeKey { Home = fromBuilding, Car = car };
+            uint frame = simulation.frameIndex;
+            rowAnswers.TryGetValue(key, out var answer);
+            units = answer?.Units;
+            bool current = answer != null && unchecked(frame - answer.Frame) < RefreshFrames && answer.Units.Length >= places.Length;
+            if (!current && !rowsBusy.Contains(key) && lineMany.Count < MaxInLine)
+            {
+                rowsBusy.Add(key);
+                wantedRows[key] = places;
+                lineMany.Enqueue((key, 2));
+            }
+            return units != null;
         }
 
         private void LineMany(HomeKey key, Entity building, float cost)
@@ -399,7 +434,7 @@ namespace SpatialDemand.Mod
                 if (lineMany.Count >= MaxInLine) return;
                 set = new Dictionary<Entity, float>();
                 wantedMany[key] = set;
-                lineMany.Enqueue((key, false));
+                lineMany.Enqueue((key, 0));
             }
             if (!set.TryGetValue(building, out float was) || was < cost) set[building] = cost;
         }
@@ -419,6 +454,29 @@ namespace SpatialDemand.Mod
                     bool pending = !gone && (info.m_State & PathFlags.Pending) != 0;
                     if (pending && unchecked(frame - kv.Value.Frame) < GiveUpFrames) continue;
                     var asked = kv.Value;
+                    if (asked.Row != null)
+                    {
+                        rowsBusy.Remove(asked.Key);
+                        if (!pending && !gone)
+                        {
+                            answeredMany++; answeredRows++;
+                            waitFramesMany += unchecked(frame - asked.Frame);
+                            var index = new Dictionary<Entity, int>(asked.Row.Length);
+                            for (int i = 0; i < asked.Row.Length; i++) index[asked.Row[i]] = i;
+                            var units = new float[asked.Row.Length];
+                            for (int i = 0; i < units.Length; i++) units[i] = float.NaN;
+                            foreach (var r in em.GetBuffer<PathInformations>(e, true))
+                            {
+                                if (r.m_Destination == Entity.Null || r.m_Distance < 0 || (r.m_State & PathFlags.Failed) != 0) continue;
+                                resultsMany++;
+                                if (index.TryGetValue(r.m_Destination, out int at) && !(units[at] <= r.m_Duration)) units[at] = r.m_Duration;
+                            }
+                            rowAnswers[asked.Key] = new RowAnswer { Units = units, Frame = frame };
+                        }
+                        else gaveUpMany++;
+                        (done ??= new List<Entity>()).Add(e);
+                        continue;
+                    }
                     if (!reached.TryGetValue(asked.Key, out var reach)) reached[asked.Key] = reach = new Reach();
                     reach.Frame = frame;
                     // What this search found: the quickest result for each place.
@@ -480,10 +538,22 @@ namespace SpatialDemand.Mod
             em.CompleteDependencyBeforeRW<PathInformation>();
             for (int now = 0; lineMany.Count > 0 && spareMany.Count > 0 && now < MaxAskedManyPerUpdate; now++)
             {
-                var (key, together) = lineMany.Dequeue();
+                var (key, kind) = lineMany.Dequeue();
+                bool together = kind == 1;
                 List<Entity> list;
                 float cost;
-                if (!together)
+                Entity[]? row = null;
+                if (kind == 2)
+                {
+                    if (!wantedRows.TryGetValue(key, out row)) { rowsBusy.Remove(key); continue; }
+                    wantedRows.Remove(key);
+                    if (!em.Exists(key.Home)) { rowsBusy.Remove(key); continue; }
+                    // Places gone since are left out of the search; they keep their slot.
+                    list = new List<Entity>(row.Length);
+                    foreach (var b in row) if (em.Exists(b)) list.Add(b);
+                    cost = MaxSearchCost;
+                }
+                else if (!together)
                 {
                     if (!wantedMany.TryGetValue(key, out var places)) continue;
                     wantedMany.Remove(key);
@@ -501,6 +571,16 @@ namespace SpatialDemand.Mod
                     cost = set.Cost;
                 }
                 var action = Many(key.Home, list, key.Car, cost, out int ends);
+                if (ends == 0 && row != null)
+                {
+                    // Nowhere to start from: every place counts as not reached.
+                    action.Dispose();
+                    rowsBusy.Remove(key);
+                    var none = new float[row.Length];
+                    for (int i = 0; i < none.Length; i++) none[i] = float.NaN;
+                    rowAnswers[key] = new RowAnswer { Units = none, Frame = frame };
+                    continue;
+                }
                 if (ends == 0)
                 {
                     action.Dispose();
@@ -516,7 +596,8 @@ namespace SpatialDemand.Mod
                 buffer.Clear();
                 buffer.Add(new PathInformations { m_State = PathFlags.Pending });
                 pathQueue.Enqueue(action, request, default, frame + 256, this);
-                waitingMany[request] = new ManyAsked { Key = key, Places = list, Cost = cost, Frame = frame, Together = together };
+                waitingMany[request] = new ManyAsked { Key = key, Places = row != null ? new List<Entity>() : list, Cost = cost, Frame = frame, Together = together, Row = row };
+                if (row != null) askedRows++;
                 if (together) togetherAsked.Add(key);
                 askedMany++;
                 placesMany += list.Count;

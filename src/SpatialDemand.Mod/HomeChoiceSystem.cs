@@ -229,11 +229,11 @@ namespace SpatialDemand.Mod
                     if (f.Free <= 0 || f.Building == home) { chooser.Scores[k] = double.NegativeInfinity; chooser.Bills[k] = double.PositiveInfinity; continue; }
                     chooser.Scores[k] = HomeScoreAdapter.Score(f.Quality, members.Length, children, happiness);
                     chooser.Bills[k] = f.Bills;
-                    chooser.Commutes[k] = CommuteTable.Cost(commuters, rows, f.Street, share);
+                    chooser.Commutes[k] = commute.Cost(commuters, rows, f.Street, share);
                 }
                 chooser.Scores[n] = HomeScoreAdapter.Score(Quality(home, frame), members.Length, children, happiness);
                 chooser.Bills[n] = costs.HomeBills(home, homePrefab, economy);
-                chooser.Commutes[n] = CommuteTable.Cost(commuters, rows, homeStreet, share);
+                chooser.Commutes[n] = commute.Cost(commuters, rows, homeStreet, share);
                 rents[n] = renting.m_Rent;
                 chooser.Seeker = new HomeSeeker
                 {
