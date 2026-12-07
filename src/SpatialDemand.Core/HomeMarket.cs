@@ -14,6 +14,8 @@ namespace SpatialDemand.Core
         public double CurrentScore = double.NegativeInfinity;
         // What the home it has costs it in a day: rent plus the home's own bills.
         public double CurrentCost;
+        // What getting to work from the home it has costs it in a day, as money.
+        public double CurrentCommute;
         // The average happiness of its members now, 0 to 100, where it is known.
         public double? Happiness;
     }
@@ -85,17 +87,30 @@ namespace SpatialDemand.Core
         // by its reluctance to move. (The game itself only has a household leave when
         // it is unhappy, near 30.)
         public double OutsideHappiness = 45;
+        // Where the game's wellbeing curve is flat, or held at its limit, more spare
+        // money still counts a little, in points of wellbeing for each unit a person has
+        // to spare a day: of two homes otherwise equal the cheaper is always the better.
+        // The mod sets it to the small amount job choice uses; none unless set.
+        public double TieBreak;
 
-        // The game's wellbeing for what a home's cost leaves each person, as the game
-        // holds it; none either way for a household with no income, as in the game.
-        public double Consumption(HomeSeeker seeker, double cost)
+        // What a household has left a day for each of its members once the home (rent
+        // and bills) and getting to work (as money) are paid for.
+        public double Spare(HomeSeeker seeker, double cost, double commute = 0) =>
+            Math.Max(0, seeker.Income - Math.Max(0, cost) - Math.Max(0, commute)) / Math.Max(1, seeker.Size);
+
+        // The game's wellbeing for what a home's cost and the commute from it leave each
+        // person, as the game holds it; none either way for a household with no income,
+        // as in the game.
+        public double Consumption(HomeSeeker seeker, double cost, double commute = 0)
         {
             if (!(seeker.Income > 0)) return 0;
-            double spare = Math.Max(0, seeker.Income - Math.Max(0, cost)) / Math.Max(1, seeker.Size);
-            return Math.Min(Most, Math.Max(Least, Wellbeing(spare)));
+            double spare = Spare(seeker, cost, commute);
+            return Math.Min(Most, Math.Max(Least, Wellbeing(spare))) + TieBreak * spare;
         }
 
-        public double Total(HomeSeeker seeker, double score, double cost) => score + Weight * Consumption(seeker, cost);
+        // What a home is worth to a household: one figure for choosing a home and for
+        // pricing one, so the two always agree.
+        public double Total(HomeSeeker seeker, double score, double cost, double commute = 0) => score + Weight * Consumption(seeker, cost, commute);
 
         // The happiness below which a household would rather be outside the city. The
         // stay bonus is in points of the home score; ten of those are a point of
@@ -115,7 +130,7 @@ namespace SpatialDemand.Core
             double perPoint = 2 * Weight;
             if (!double.IsNegativeInfinity(seeker.CurrentScore))
                 return seeker.Happiness.HasValue
-                    ? Total(seeker, seeker.CurrentScore, seeker.CurrentCost) + perPoint * (LeaveHappiness(seeker) - seeker.Happiness.Value)
+                    ? Total(seeker, seeker.CurrentScore, seeker.CurrentCost, seeker.CurrentCommute) + perPoint * (LeaveHappiness(seeker) - seeker.Happiness.Value)
                     : (double?)null;
             return residents.HasValue ? residents.Value.Worth + perPoint * (OutsideHappiness - residents.Value.Happiness) : (double?)null;
         }

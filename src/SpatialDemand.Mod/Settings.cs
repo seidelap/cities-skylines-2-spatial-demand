@@ -49,6 +49,8 @@ namespace SpatialDemand.Mod
 
         [SettingsUISection(Section, LandValueGroup)]
         public CapabilityMode MarketLandValue { get; set; }
+        [SettingsUISection(Section, LandValueGroup)]
+        public CapabilityMode HomeChoice { get; set; }
         [SettingsUISection(AdvancedSection, LandValueGroup)]
         [SettingsUISlider(min = 1, max = 20, step = 1)]
         public int LandValueStepPercent { get; set; }
@@ -140,6 +142,7 @@ namespace SpatialDemand.Mod
             BusinessSites = CapabilityMode.Off;
             BusinessPlacementsPerPass = 4;
             MarketLandValue = CapabilityMode.Off;
+            HomeChoice = CapabilityMode.Off;
             LandValueStepPercent = 5;
             LandValueMax = 10000;
             LandValueChecksPerDay = 1;
@@ -216,7 +219,9 @@ namespace SpatialDemand.Mod
                 [Desc(nameof(Settings.BusinessPlacementsPerPass))] = "The most companies placed in one pass of each sector (every 16 simulation frames).",
 
                 [Label(nameof(Settings.MarketLandValue))] = "Market land value",
-                [Desc(nameof(Settings.MarketLandValue))] = "Each street's land value moves with the units on it. An empty unit pulls it down, and so does a tenant that can no longer cover the rent. A household or company that would move in pulls it up, each one bidding for a single street and counted against a single unit there. All rents on the street follow through the game's own rent formula. Apply also makes contested streets rank first for new buildings. Off hands land value and the ranking back to the game.",
+                [Desc(nameof(Settings.MarketLandValue))] = "Each street's land value moves with the units on it. An empty unit pulls it down, and so does a tenant that can no longer cover the rent. Homes are priced by an auction among the city's households, residents included: each takes the home street worth most to it (the game's home score, and wellbeing from what its income leaves after rent, bills and the commute), and a street wanted by more households than it has homes goes up until it is not. A company that would move in pulls its street up, counted against a single unit there. All rents on the street follow through the game's own rent formula. Apply also makes contested streets rank first for new buildings. Off hands land value and the ranking back to the game.",
+                [Label(nameof(Settings.HomeChoice))] = "Home choice by score, rent and commute",
+                [Desc(nameof(Settings.HomeChoice))] = "A household with a home that starts looking compares every free home, the one it has, and leaving the city by the same figure the market land value auction prices homes by: the game's home score plus wellbeing from what its income leaves after rent, the home's bills and every worker's commute (from the game's own route searches, time counted as money). A cheaper home otherwise the same is always preferred. Apply moves the household, or has it leave, in place of the game's own search.",
                 [Label(nameof(Settings.LandValueStepPercent))] = "Step size (percent)",
                 [Desc(nameof(Settings.LandValueStepPercent))] = "How far land value moves in one daily step. Small steps avoid pricing sitting tenants out.",
                 [Label(nameof(Settings.LandValueMax))] = "Highest land value",

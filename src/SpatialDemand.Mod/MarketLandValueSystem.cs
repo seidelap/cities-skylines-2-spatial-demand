@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using Colossal.Serialization.Entities;
 using Game;
+using Game.Agents;
 using Game.Buildings;
 using Game.Citizens;
 using Game.Common;
@@ -63,6 +64,8 @@ namespace SpatialDemand.Mod
         private SeekerRecorder recorder = null!;
         private HouseholdCosts costs = null!;
         private TaxSystem taxes = null!;
+        private CommuteTable commute = null!;
+        private EntityQuery homeless;
         private readonly Dictionary<Entity, Street> streets = new Dictionary<Entity, Street>();
         private bool seeded;
         private FieldInfo? edgeGroupField;
@@ -89,6 +92,17 @@ namespace SpatialDemand.Mod
             recorder = World.GetOrCreateSystemManaged<SeekerRecorder>();
             costs = World.GetOrCreateSystemManaged<HouseholdCosts>();
             taxes = World.GetOrCreateSystemManaged<TaxSystem>();
+            commute = World.GetOrCreateSystemManaged<CommuteTable>();
+            // Households of the city with no home yet: looking for one.
+            homeless = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Household>(), ComponentType.ReadOnly<HouseholdCitizen>() },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<PropertyRenter>(), ComponentType.ReadOnly<TouristHousehold>(), ComponentType.ReadOnly<CommuterHousehold>(),
+                    ComponentType.ReadOnly<MovingAway>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(),
+                },
+            });
             edges = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<LandValue>(), ComponentType.ReadOnly<Curve>() },
@@ -336,15 +350,26 @@ namespace SpatialDemand.Mod
             public readonly int[] Units = new int[4], Occupied = new int[4];
             public readonly Entity[] Like = new Entity[4];
             public readonly List<(Entity building, Entity prefab, int use, int units)> Buildings = new List<(Entity, Entity, int, int)>();
+            public readonly List<Entity> Residents = new List<Entity>();
             public int Building;
             public int Total => Units[0] + Units[1] + Units[2] + Units[3];
         }
 
-        // Streets with every unit taken are what households and companies bid for. A
-        // large city has thousands; each check looks at this many of them, a different
-        // set each time, so that the check does not hold the game up. A street not
-        // looked at gets no bid at that check and holds.
-        private const int MaxHomeTargets = 3000, MaxBusinessTargets = 400;
+        // Streets with every unit taken are what companies bid for. A large city has
+        // thousands; each check looks at this many of them, a different set each time,
+        // so that the check does not hold the game up. A street not looked at gets no
+        // bid at that check and holds.
+        private const int MaxBusinessTargets = 400;
+        // Homes are priced by an auction among the city's households: about this many of
+        // the residents, at least one from every street with any, each standing for an
+        // equal share of its own street's residents, so that every street starts as full
+        // as it is; and up to this many households with no home, standing for them all.
+        // Each weighs this many of the home streets worth most to it at the rents now,
+        // and its own.
+        private const int MaxResidents = 3000, MaxHomeless = 300, PlacesEach = 24, MaxRounds = 40;
+        // The households are read for the auction over as many updates as it takes,
+        // this long in each.
+        private const double ChooserMilliseconds = 6;
         private uint checks;
 
         private static List<T> Thin<T>(List<T> all, int most, uint turn)
@@ -357,9 +382,10 @@ namespace SpatialDemand.Mod
         }
 
         // A check is spread over many updates, the way the game spreads its own work:
-        // the buildings are read a sixteenth at a time, households bid in sixteen groups
-        // of those recorded (a different group each time), and the streets step a
-        // sixteenth at a time. No one update does the whole check.
+        // the buildings are read a sixteenth at a time, then the home streets, then the
+        // households a few milliseconds' worth at a time, the auction runs a round an
+        // update, and the streets step a sixteenth at a time. No one update does the
+        // whole check.
         private const int Slices = 16;
         private sealed class Check
         {
@@ -370,14 +396,28 @@ namespace SpatialDemand.Mod
             public EconomyParameterData Economy;
             public Entity[] Buildings = Array.Empty<Entity>();
             public readonly Dictionary<Entity, OnStreet> Units = new Dictionary<Entity, OnStreet>();
-            public List<HousingProjection.StreetTarget> HomeTargets = new List<HousingProjection.StreetTarget>();
-            public Dictionary<Entity, HousingProjection.StreetTarget> HomeLike = new Dictionary<Entity, HousingProjection.StreetTarget>();
-            public int FullHomeStreets;
-            public HousingProjection.PreparedStreets? Prepared;
-            public readonly Dictionary<Entity, MarketLandValue.WeightedBids> HomeBids = new Dictionary<Entity, MarketLandValue.WeightedBids>();
+            // The home streets, as places in the auction: one home like those there, its
+            // rent now, bills and quality, and the homes on the street.
+            public List<HousingProjection.StreetTarget> HomeStreets = new List<HousingProjection.StreetTarget>();
+            public readonly List<HousingProjection.StreetTarget> Places = new List<HousingProjection.StreetTarget>();
+            public readonly List<double> StartRents = new List<double>(), Bills = new List<double>(), Homes = new List<double>();
+            public readonly List<HomeScoreAdapter.OptionQuality> Qualities = new List<HomeScoreAdapter.OptionQuality>();
+            public readonly Dictionary<Entity, int> PlaceOf = new Dictionary<Entity, int>();
+            // Homes held by households that do not choose in the auction: supported ones,
+            // and ones whose commute is not known yet.
+            public double[] HeldHomes = Array.Empty<double>();
+            // The households sampled, how many the city has, and each one's share.
+            public readonly List<(Entity household, double weight)> Sampled = new List<(Entity, double)>();
+            public int AllHouseholds, NextHousehold;
             public HousingProjection.View? FirstHomes;
-            public int HomeLooks, HomeBidsMade, CanBid, HeldByOutside, SeekersLooked;
-            public double SeekerWeight;
+            public HomeValuation Valuation = new HomeValuation();
+            public double ValueShare = 0.5;
+            public readonly List<HomeChooser> Choosers = new List<HomeChooser>();
+            public HomeChooser Scratch = new HomeChooser();
+            public readonly Dictionary<(int, int, int), double[]> ScoreRows = new Dictionary<(int, int, int), double[]>();
+            public readonly Dictionary<CommuteTable.Row, double[]> RowUnits = new Dictionary<CommuteTable.Row, double[]>();
+            public int Waiting, Supported, Homeless, Workers, Unplaced, Leaving;
+            public HomeAuction.Market? Auction;
             public List<BusinessSiteMarket.StreetTarget> BusinessTargets = new List<BusinessSiteMarket.StreetTarget>();
             public int FullBusinessStreets, BusinessUnits, BusinessBidders;
             public Dictionary<(Entity, int), List<double>>? BusinessBids;
@@ -424,8 +464,10 @@ namespace SpatialDemand.Mod
             {
                 case 0: part = "reading buildings"; ReadBuildings(c); break;
                 case 1: part = "full streets and business bids"; FindTargets(c); break;
-                case 2: part = "household bids"; HouseholdBids(c); break;
-                case 3: part = "stepping streets"; StepStreets(c); break;
+                case 2: part = "home streets"; ReadHomeStreets(c); break;
+                case 3: part = "households"; ReadChoosers(c); break;
+                case 4: part = "home auction"; AuctionRound(c); break;
+                case 5: part = "stepping streets"; StepStreets(c); break;
                 default: part = "report"; Report(c); check = null; break;
             }
             double ms = timer.Elapsed.TotalMilliseconds;
@@ -467,6 +509,9 @@ namespace SpatialDemand.Mod
                 // A building with homes counts as homes, whatever else is in it.
                 int use = em.HasComponent<ResidentialProperty>(b) ? 0 : em.HasComponent<CommercialProperty>(b) ? 1 : em.HasComponent<OfficeProperty>(b) ? 3 : 2;
                 u.Units[use] += n; u.Occupied[use] += Math.Min(n, taken);
+                if (use == 0)
+                    foreach (var r in em.GetBuffer<Renter>(b, true))
+                        if (em.HasComponent<Household>(r.m_Renter)) u.Residents.Add(r.m_Renter);
                 if (u.Like[use] == Entity.Null) u.Like[use] = b;
                 u.Buildings.Add((b, prefab, use, n));
             }
@@ -476,27 +521,48 @@ namespace SpatialDemand.Mod
         private static bool Standing(EntityManager em, Entity b) =>
             b != Entity.Null && em.Exists(b) && !em.HasComponent<Deleted>(b) && em.HasComponent<PrefabRef>(b) && em.HasComponent<Building>(b);
 
-        // The full streets to bid for, and the bids of companies looking for premises,
-        // which are few and are worked out in one go.
+        // The home streets for the auction, the households to take part, and the bids of
+        // companies looking for premises, which are few and are worked out in one go.
         private void FindTargets(Check c)
         {
             var em = EntityManager;
             var economy = c.Economy;
             foreach (var entry in streets)
             {
-                if (!c.Units.TryGetValue(entry.Key, out var on) || on.Units[0] <= 0 || on.Occupied[0] < on.Units[0] || on.Building > 0) continue;
+                if (!c.Units.TryGetValue(entry.Key, out var on) || on.Units[0] <= 0) continue;
                 var like = on.Like[0];
                 if (!Standing(em, like)) continue;
-                c.HomeTargets.Add(new HousingProjection.StreetTarget
+                c.HomeStreets.Add(new HousingProjection.StreetTarget
                 {
                     Street = entry.Key, Like = like,
                     Rent = Math.Max(1, GameReads.RentPerUnit(em, em.GetComponentData<PrefabRef>(like).m_Prefab, (float)entry.Value.Value, economy)),
                 });
             }
-            c.FullHomeStreets = c.HomeTargets.Count;
-            c.HomeTargets = Thin(c.HomeTargets, MaxHomeTargets, checks);
-            c.HomeLike = c.HomeTargets.ToDictionary(t => t.Street, t => t);
-            c.Priced += c.HomeTargets.Count;
+            // The households in the auction: an even share of each street's residents,
+            // starting at a different one each check, and of the households with no home.
+            double turn = checks * 0.6180339887498949 % 1.0;
+            void Sample(List<Entity> from, int most)
+            {
+                int n = Math.Min(from.Count, Math.Max(1, most));
+                if (n == 0) return;
+                double step = from.Count / (double)n;
+                for (int i = 0; i < n; i++) c.Sampled.Add((from[Math.Min(from.Count - 1, (int)((turn + i) * step))], from.Count / (double)n));
+            }
+            int residents = 0;
+            foreach (var t in c.HomeStreets) residents += c.Units[t.Street].Residents.Count;
+            double share = Math.Min(1.0, MaxResidents / (double)Math.Max(1, residents));
+            foreach (var t in c.HomeStreets)
+            {
+                var living = c.Units[t.Street].Residents;
+                Sample(living, (int)Math.Round(living.Count * share));
+            }
+            using (var none = homeless.ToEntityArray(Allocator.Temp))
+            {
+                var list = new List<Entity>(none.Length);
+                foreach (var h in none) list.Add(h);
+                Sample(list, MaxHomeless);
+                c.AllHouseholds = residents + list.Count;
+            }
             // Business premises: each company looking for premises bids for one full
             // street at most, and types that are not looking do not bid.
             foreach (var entry in streets)
@@ -531,37 +597,157 @@ namespace SpatialDemand.Mod
             c.Stage++;
         }
 
-        // One group of recorded seekers bids for the full home streets: each household
-        // for every street whose home it would rather have at the rent there now.
-        private void HouseholdBids(Check c)
+        // The home streets as places to choose: a home like those there, what it costs
+        // besides rent, and its quality, a sixteenth of the streets at a time.
+        private void ReadHomeStreets(Check c)
         {
-            if (c.HomeTargets.Count == 0) { c.Slice = 0; c.Stage++; EndBids(c); return; }
-            c.Prepared ??= housing.Prepare(c.HomeTargets, c.Economy);
-            // A different group at every look: where the counting of the recorded seekers
-            // starts moves on by the golden ratio, so the groups spread over all of them.
-            double offset = (checks * (double)Slices + c.Slice) * 0.6180339887498949;
-            var view = c.Prepared == null ? null : housing.Build(c.Economy, offset - Math.Floor(offset), c.FirstHomes);
-            if (view != null)
+            var (from, to) = Range(c.HomeStreets.Count, c.Slice);
+            var prepared = housing.Prepare(c.HomeStreets.GetRange(from, to - from), c.Economy);
+            // The game's score inputs are not ready: again at the next update.
+            if (prepared == null) return;
+            for (int i = 0; i < prepared.Streets.Count; i++)
             {
-                c.FirstHomes ??= view;
-                c.HomeBidsMade += housing.StreetBids(view, c.Prepared!, c.HomeBids, 1.0);
-                c.HomeLooks++; c.CanBid += view.CanBid; c.HeldByOutside += view.HeldByOutside;
-                c.SeekersLooked += view.Seekers.Count; c.SeekerWeight += view.Weight;
-                // Only the highest bids on a street can matter: as many as its homes at
-                // every look. The rest are dropped as they come.
-                foreach (var kv in c.HomeBids)
-                    if (c.Units.TryGetValue(kv.Key, out var on) && kv.Value.Kept > 2 * on.Units[0] * Slices + 64)
-                        kv.Value.Trim(on.Units[0] * Slices);
+                var t = prepared.Streets[i];
+                c.PlaceOf[t.Street] = c.Places.Count;
+                c.Places.Add(t);
+                c.StartRents.Add(t.Rent);
+                c.Bills.Add(prepared.Targets[i].Bills);
+                c.Homes.Add(c.Units[t.Street].Units[0]);
+                c.Qualities.Add(prepared.Qualities[i]);
             }
-            if (NextSlice(c)) EndBids(c);
+            if (NextSlice(c))
+            {
+                c.HeldHomes = new double[c.Places.Count];
+                int n = c.Places.Count;
+                c.Scratch = new HomeChooser
+                {
+                    Places = Enumerable.Range(0, n).ToArray(), Scores = new double[n], Bills = c.Bills.ToArray(), Commutes = new double[n],
+                };
+            }
         }
 
-        private void EndBids(Check c)
+        // The game's home score of every place for a household of this make-up.
+        private static double[] ScoreRow(Check c, int size, int children, int happiness)
         {
-            // Each group stood for the city's seekers; together each counts its share.
-            foreach (var book in c.HomeBids.Values) book.Scale(1.0 / Math.Max(1, c.HomeLooks));
+            var key = (size, children, happiness);
+            if (c.ScoreRows.TryGetValue(key, out var row)) return row;
+            row = new double[c.Places.Count];
+            for (int t = 0; t < row.Length; t++) row[t] = HomeScoreAdapter.Score(c.Qualities[t], size, children, happiness);
+            c.ScoreRows[key] = row;
+            return row;
+        }
+
+        // The time to work from every place, for one workplace's row.
+        private static double[] Units(Check c, CommuteTable.Row row)
+        {
+            if (c.RowUnits.TryGetValue(row, out var units)) return units;
+            units = new double[c.Places.Count];
+            for (int t = 0; t < units.Length; t++) units[t] = row.Units(c.Places[t].Street);
+            c.RowUnits[row] = units;
+            return units;
+        }
+
+        // The sampled households, a few milliseconds' worth at a time: each with what every
+        // place is worth to it apart from rent (the game's score, the bills, getting to work
+        // from there as money), the place it lives in, and what leaving would be worth.
+        private void ReadChoosers(Check c)
+        {
+            var em = EntityManager;
+            var economy = c.Economy;
+            if (c.FirstHomes == null)
+            {
+                // The valuation, and the residents' happiness for households with no home.
+                c.FirstHomes = housing.Build(economy, 0);
+                if (c.FirstHomes == null) return;
+                c.Valuation = c.FirstHomes.Valuation;
+                c.ValueShare = Mod.Settings?.CommuteValueShare ?? 0.5;
+            }
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var workers = GetComponentLookup<Worker>(true);
+            var citizens = GetComponentLookup<Citizen>(true);
+            var health = GetComponentLookup<HealthProblem>(true);
+            var students = GetComponentLookup<Game.Citizens.Student>(true);
+            var owned = GetBufferLookup<Game.Vehicles.OwnedVehicle>(true);
+            var cars = GetComponentLookup<Game.Vehicles.PersonalCar>(true);
+            var rates = taxes.GetTaxRates();
+            var sc = c.Scratch;
+            int places = c.Places.Count;
+            while (c.NextHousehold < c.Sampled.Count && timer.Elapsed.TotalMilliseconds < ChooserMilliseconds)
+            {
+                var (household, weight) = c.Sampled[c.NextHousehold++];
+                if (!em.Exists(household) || !em.HasBuffer<HouseholdCitizen>(household) || em.HasComponent<MovingAway>(household)) continue;
+                var members = em.GetBuffer<HouseholdCitizen>(household, true);
+                if (members.Length == 0) continue;
+                int place = -1, rentNow = 0;
+                if (em.HasComponent<PropertyRenter>(household))
+                {
+                    var renting = em.GetComponentData<PropertyRenter>(household);
+                    var home = renting.m_Property;
+                    if (home != Entity.Null && em.HasComponent<ResidentialProperty>(home) && em.HasComponent<Building>(home))
+                    {
+                        // A home on a street that is not among the places is left out.
+                        if (!c.PlaceOf.TryGetValue(em.GetComponentData<Building>(home).m_RoadEdge, out place)) { c.Unplaced++; continue; }
+                        rentNow = renting.m_Rent;
+                    }
+                }
+                if (place < 0) c.Homeless++;
+                // A household the game supports pays with money it does not have: it keeps
+                // its home and takes no part.
+                if (CitizenUtils.IsHouseholdNeedSupport(members, ref citizens, ref students)) { if (place >= 0) c.HeldHomes[place] += weight; c.Supported++; continue; }
+                var commuters = commute.Commuters(members, economy);
+                bool car = CitizenUtils.HouseholdHasCar(household, owned, cars);
+                var rows = Array.Empty<CommuteTable.Row>();
+                // One whose commute is not known yet keeps its home this time.
+                if (commuters.Count > 0 && !commute.TryRows(commuters, car, out rows)) { if (place >= 0) c.HeldHomes[place] += weight; c.Waiting++; continue; }
+                c.Workers += commuters.Count;
+                int children = 0, happy = 0;
+                for (int i = 0; i < members.Length; i++)
+                {
+                    if (!citizens.HasComponent(members[i].m_Citizen)) continue;
+                    var citizen = citizens[members[i].m_Citizen];
+                    happy += citizen.Happiness;
+                    if (citizen.GetAge() == CitizenAge.Child) children++;
+                }
+                int happiness = happy / members.Length;
+                var scores = ScoreRow(c, members.Length, children, happiness);
+                Array.Copy(scores, sc.Scores, places);
+                Array.Clear(sc.Commutes, 0, places);
+                for (int w = 0; w < commuters.Count; w++)
+                {
+                    var units = Units(c, rows[w]);
+                    double pay = commuters[w].HourlyPay;
+                    for (int t = 0; t < places; t++) sc.Commutes[t] += HomeCommute.Trip(units[t], pay, c.ValueShare);
+                }
+                var seeker = new HomeSeeker
+                {
+                    Income = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates),
+                    Size = members.Length, Happiness = happiness,
+                    CurrentScore = place >= 0 ? scores[place] : double.NegativeInfinity,
+                    CurrentCost = place >= 0 ? rentNow + c.Bills[place] : 0,
+                    CurrentCommute = place >= 0 ? sc.Commutes[place] : 0,
+                };
+                sc.Seeker = seeker; sc.Weight = weight; sc.Current = place;
+                sc.Outside = c.Valuation.LeaveWorth(seeker, c.FirstHomes.ResidentsOnAverage);
+                c.Choosers.Add(HomeAuction.Kept(c.Valuation, sc, c.StartRents, PlacesEach));
+            }
+            if (c.NextHousehold >= c.Sampled.Count) { c.Stage++; c.Slice = 0; }
+        }
+
+        // One round of the auction an update; the streets step once it is over.
+        private void AuctionRound(Check c)
+        {
+            if (c.Auction == null)
+            {
+                var capacity = new double[c.Places.Count];
+                for (int t = 0; t < capacity.Length; t++) capacity[t] = Math.Max(0, c.Homes[t] - c.HeldHomes[t]);
+                c.Auction = new HomeAuction.Market(c.Valuation, c.Choosers, c.StartRents, capacity, MaxRounds);
+            }
+            c.Auction.Round();
+            if (!c.Auction.Done) return;
+            foreach (int k in c.Auction.Result.Choices) if (k < 0) c.Leaving++;
             c.StreetKeys = streets.Keys.ToArray();
             costs.Refresh(simulation.frameIndex);
+            c.Stage++; c.Slice = 0;
         }
 
         private void StepStreets(Check c)
@@ -581,8 +767,12 @@ namespace SpatialDemand.Mod
                 var key = c.StreetKeys[k];
                 if (!streets.TryGetValue(key, out var street)) continue;
                 c.Units.TryGetValue(key, out var u);
-                MarketLandValue.WeightedBids? homeBook = null;
-                c.HomeBids.TryGetValue(key, out homeBook);
+                // Where the auction took this street's homes above the rent now, by how much:
+                // every home there pulls up by that, as one more household would pay it.
+                double? homeRatio = null;
+                int place = -1;
+                if (c.Auction != null && c.PlaceOf.TryGetValue(key, out place) && c.Auction.Result.Rents[place] > c.StartRents[place] * (1 + 1e-4))
+                    homeRatio = c.Auction.Result.Rents[place] / c.StartRents[place];
                 double weighted = 0, weight = 0;
                 bool someEmpty = false, emptyCounts = false;
                 if (u != null)
@@ -596,9 +786,6 @@ namespace SpatialDemand.Mod
                     // empty units at two checks in a row: a building just finished is
                     // given until the next check to fill.
                     emptyCounts = someEmpty && street.EmptyDays + 1 >= rules.EmptyDaysBeforeStepDown;
-                    // The bids for homes on this street, highest first, each set against one
-                    // home: a street with ten homes needs ten bidders to be pulled up in full.
-                    int nextBid = 0;
                     // Every unit pulls on the street, weighted by the rent it stands for.
                     foreach (var (building, prefab, use, n) in u.Buildings)
                     {
@@ -622,8 +809,7 @@ namespace SpatialDemand.Mod
                                     // The game lets it stay while the rent is below its income; the home's bills come first.
                                     canPay = EconomyUtils.GetHouseholdIncome(members, ref workers, ref citizens, ref health, ref economy, rates) - bills;
                                 }
-                                var ratio = use == 0 ? homeBook?.At(nextBid++) : null;
-                                if (ratio.HasValue) bid = ratio.Value * rent;
+                                if (use == 0 && homeRatio.HasValue) bid = homeRatio.Value * rent;
                             }
                             else if (em.HasComponent<CompanyData>(renter))
                             {
@@ -646,21 +832,17 @@ namespace SpatialDemand.Mod
                 }
                 street.EmptyDays = someEmpty ? street.EmptyDays + 1 : 0;
                 var (value, step, reason) = MarketLandValue.StepByPull(street.Value, weighted, weight, u?.Building ?? 0, rules);
-                // A full home street with at least as many bidders as homes goes toward the
-                // rent its Nth highest bid would pay, N its homes: the more bid above the
-                // rent, and the more bidders, the further it goes.
-                if (u != null && homeBook != null && c.HomeLike.TryGetValue(key, out var target) && Standing(em, target.Like))
+                // A home street the auction priced above its rent now goes toward that rent:
+                // the rent at which no more households want its homes than it has.
+                if (u != null && homeRatio.HasValue && Standing(em, c.Places[place].Like))
                 {
-                    double? clearing = homeBook.Clearing(u.Units[0]);
-                    if (clearing.HasValue)
-                    {
-                        c.ClearingRatios.Add(clearing.Value);
-                        var prefab = em.GetComponentData<PrefabRef>(target.Like).m_Prefab;
-                        double atZero = GameReads.RentPerUnit(em, prefab, 0, economy);
-                        double perValue = (GameReads.RentPerUnit(em, prefab, 1000, economy) - atZero) / 1000;
-                        double next = MarketLandValue.TowardClearing(Math.Min(rules.Max, Math.Max(rules.Min, street.Value)), target.Rent, clearing.Value * target.Rent, atZero, perValue, rules.Max);
-                        if (next > value) { value = next; step = LandValueStep.Up; reason = "toward-clearing-bid"; c.Cleared++; }
-                    }
+                    var target = c.Places[place];
+                    c.ClearingRatios.Add(homeRatio.Value);
+                    var prefab = em.GetComponentData<PrefabRef>(target.Like).m_Prefab;
+                    double atZero = GameReads.RentPerUnit(em, prefab, 0, economy);
+                    double perValue = (GameReads.RentPerUnit(em, prefab, 1000, economy) - atZero) / 1000;
+                    double next = MarketLandValue.TowardClearing(Math.Min(rules.Max, Math.Max(rules.Min, street.Value)), c.StartRents[place], homeRatio.Value * c.StartRents[place], atZero, perValue, rules.Max);
+                    if (next > value) { value = next; step = LandValueStep.Up; reason = "toward-auction-rent"; c.Cleared++; }
                 }
                 if (weight > 0) { c.PullSum += weighted / weight; c.Weighed++; }
                 c.Reasons.TryGetValue(reason, out int count); c.Reasons[reason] = count + 1;
@@ -683,20 +865,27 @@ namespace SpatialDemand.Mod
             var em = EntityManager;
             var units = c.Units;
             string homeBidsText = "";
-            if (c.HomeTargets.Count > 0)
+            if (c.Places.Count > 0)
             {
-                string lookedAt = c.FullHomeStreets > c.HomeTargets.Count ? $" looked at of {c.FullHomeStreets}" : "";
-                if (c.HomeBids.Count == 0)
-                    homeBidsText = $"no household bids for a home on any of {c.HomeTargets.Count} full home streets{lookedAt} ({c.SeekersLooked} seekers looked at in {c.HomeLooks} groups); ";
-                else
+                var result = c.Auction?.Result;
+                var ratios = c.ClearingRatios.OrderBy(v => v).ToList();
+                homeBidsText = $"home auction over {c.Places.Count} home streets: {c.Choosers.Count} households chose, standing for {c.Choosers.Sum(h => h.Weight):F0} of {c.AllHouseholds} " +
+                    $"({c.Homeless} with no home), {c.Workers} workers among them; held their homes without choosing: {c.Supported} supported, {c.Waiting} waiting for commute times " +
+                    $"(commute rows {commute.Rows} for {commute.HomeStreets} home streets, {commute.Waited} of {commute.Asked} asks waited)" +
+                    (c.Unplaced > 0 ? $", {c.Unplaced} on streets not priced" : "") + "; " +
+                    (result == null ? "the auction did not run; "
+                        : $"{result.OverAtStart} streets wanted by more households than they have homes at the rents now, {(result.Settled ? "settled" : "not settled")} after {result.Rounds} rounds; " +
+                          $"{c.Leaving} households would rather leave the city; ") +
+                    (ratios.Count == 0 ? "no street went above its rent; "
+                                       : $"{ratios.Count} streets went above their rent, from {ratios[0]:F2} to {ratios[ratios.Count - 1]:F2} times it, middle {ratios[ratios.Count / 2]:F2}; ");
+                if (result != null && ratios.Count > 0)
                 {
-                    var ratios = c.ClearingRatios.OrderBy(v => v).ToList();
-                    var most = c.HomeBids.OrderByDescending(kv => kv.Value.Households).First();
-                    homeBidsText = $"{c.SeekersLooked} seekers looked at in {c.HomeLooks} groups, each standing for {(c.HomeLooks > 0 ? c.SeekerWeight / c.HomeLooks / c.HomeLooks : 0):F1} households; {c.HomeBidsMade} bids by them for homes on {c.HomeBids.Count} of {c.HomeTargets.Count} full home streets{lookedAt}; " +
-                        (ratios.Count == 0 ? "no street had as many bidders as homes; "
-                                           : $"{ratios.Count} streets had at least as many bidders as homes, the Nth highest bid there from {ratios[0]:F2} to {ratios[ratios.Count - 1]:F2} times the rent, middle {ratios[ratios.Count / 2]:F2}; ");
-                    if (streets.TryGetValue(most.Key, out var favoured) && units.TryGetValue(most.Key, out var there))
-                        homeBidsText += $"the street with most bidders (segment {most.Key.Index}) has {there.Units[0]} homes and {most.Value.Households:F0} households bidding, the highest {most.Value.Highest:F2} times the rent, land value {favoured.Value:F1} after this check; ";
+                    int top = 0;
+                    for (int t = 1; t < c.Places.Count; t++)
+                        if (result.Rents[t] / c.StartRents[t] > result.Rents[top] / c.StartRents[top]) top = t;
+                    var street = c.Places[top].Street;
+                    homeBidsText += $"the street raised most (segment {street.Index}) has {c.Homes[top]:F0} homes, rent {c.StartRents[top]:F0} -> {result.Rents[top]:F0}, " +
+                                    $"{result.Demand[top]:F1} households wanting it at the end, land value {(streets.TryGetValue(street, out var raised) ? raised.Value : 0):F1} after this check; ";
                 }
             }
             string businessText = "";
@@ -716,13 +905,12 @@ namespace SpatialDemand.Mod
                 gameSum += GameReads.LandValueOf(em, s.Key); marketSum += s.Value.Value; n2++;
             }
             Mod.Log.Info($"market-land-value check {(c.Apply ? "steps" : "shadow steps")}: {streets.Count} segments, {n2} with buildings; up {c.Up}, down {c.Down}, held {c.Held}; " +
-                         $"one more unit priced for {c.Priced} uses that fill their street; {c.Cleared} home streets stepped toward the rent their bidders would clear at; average pull on {c.Weighed} streets with units {(c.Weighed > 0 ? c.PullSum / c.Weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
+                         $"one more unit priced for {c.Priced} uses that fill their street; {c.Cleared} home streets stepped toward the auction's rent; average pull on {c.Weighed} streets with units {(c.Weighed > 0 ? c.PullSum / c.Weighed : 0):+0.00;-0.00;0.00}; seekers {recorder.Count}; " +
                          homeBidsText + businessText +
-                         (homes != null ? $"homes valued by the game's score plus wellbeing from spare income: the typical home among {homes.Residents} residents looked at " +
+                         (homes != null ? $"homes valued by the game's score plus wellbeing from what income leaves after the home and the commute: the typical home among {homes.Residents} residents looked at " +
                                           (homes.Typical.HasValue ? $"scores {homes.Typical.Value.Score:F0} and costs {homes.Typical.Value.Cost:F0} a day" : "is not known") +
                                           $"; the world outside is taken to offer happiness {homes.Valuation.OutsideHappiness:F0}" +
-                                          (homes.ResidentsOnAverage.HasValue ? $", residents are at {homes.ResidentsOnAverage.Value.Happiness:F0} on average with homes worth {homes.ResidentsOnAverage.Value.Worth:F0} to them, so a household with no home bids until a home is worth {homes.Valuation.LeaveWorth(new HomeSeeker(), homes.ResidentsOnAverage) ?? 0:F0} to it" : "") +
-                                          $"; of {c.CanBid} seekers that can bid, {c.HeldByOutside} are held by the world outside and the rest by another home here, middle happiness of seekers in the first group {homes.MiddleHappiness:F0}; " : "") +
+                                          (homes.ResidentsOnAverage.HasValue ? $", residents are at {homes.ResidentsOnAverage.Value.Happiness:F0} on average with homes worth {homes.ResidentsOnAverage.Value.Worth:F0} to them, so a household with no home takes a home only if it is worth {homes.Valuation.LeaveWorth(new HomeSeeker(), homes.ResidentsOnAverage) ?? 0:F0} to it" : "") + "; " : "") +
                          $"average on built streets: market {(n2 > 0 ? marketSum / n2 : 0):F1}, game {(n2 > 0 ? gameSum / n2 : 0):F1}; " +
                          $"reasons {string.Join(", ", c.Reasons.Select(r => r.Key + "=" + r.Value))}; " +
                          $"{c.Milliseconds:F0} ms over {c.Updates + 1} updates and {unchecked(simulation.frameIndex - c.Frame)} frames, the longest {c.Longest:F1} ms");

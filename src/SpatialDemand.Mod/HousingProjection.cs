@@ -202,6 +202,23 @@ namespace SpatialDemand.Mod
         private static int Share(int free, double weight, double draw) =>
             weight <= 1 ? free : (int)Math.Floor(free / weight + draw);
 
+        // What a home is worth to a household, as home choice and the land value check
+        // both weigh it: the game's wellbeing for what is left after the home and the
+        // commute, with the tie-break job choice uses where the curve is flat. Call after
+        // the game's score inputs are fetched (Build, Prepare or Ready).
+        public HomeValuation Valuation()
+        {
+            var valuation = new HomeValuation { Wellbeing = adapter.ConsumptionWellbeing, TieBreak = JobChoice.SpareTieBreak };
+            // What the world outside is taken to offer: the happiness at which the game's
+            // demand for homes counts the city as neither drawing people nor putting them off.
+            var demand = GetEntityQuery(ComponentType.ReadOnly<DemandParameterData>());
+            if (!demand.IsEmptyIgnoreFilter) valuation.OutsideHappiness = demand.GetSingleton<DemandParameterData>().m_NeutralHappiness;
+            return valuation;
+        }
+
+        // Fetches the game's score inputs for this frame; false if they are not ready.
+        public bool Ready() => Inputs();
+
         // Builds the market as it stands. Call after completing jobs. Null if the game's
         // score inputs are not ready. sampleOffset, from 0 to 1, picks which recorded
         // seekers are looked at where there are more than can be; residentsFrom lends
@@ -211,12 +228,7 @@ namespace SpatialDemand.Mod
             if (!Inputs()) return null;
             var em = EntityManager;
             costs.Refresh(simulation.frameIndex);
-            var view = new View { Economy = economy };
-            view.Valuation = new HomeValuation { Wellbeing = adapter.ConsumptionWellbeing };
-            // What the world outside is taken to offer: the happiness at which the game's
-            // demand for homes counts the city as neither drawing people nor putting them off.
-            var demand = GetEntityQuery(ComponentType.ReadOnly<DemandParameterData>());
-            if (!demand.IsEmptyIgnoreFilter) view.Valuation.OutsideHappiness = demand.GetSingleton<DemandParameterData>().m_NeutralHappiness;
+            var view = new View { Economy = economy, Valuation = Valuation() };
             var bills = new Dictionary<Entity, double>();
             double BillsAt(Entity home)
             {
@@ -326,6 +338,7 @@ namespace SpatialDemand.Mod
             {
                 var qualities = new Dictionary<Entity, HomeScoreAdapter.OptionQuality>();
                 double scoreSum = 0, costSum = 0, happySum = 0, worthSum = 0; int n = 0;
+                double share = Mod.Settings?.CommuteValueShare ?? 0.5;
                 int stride = Math.Max(1, housed.Length / MaxResidents);
                 for (int i = 0; i < housed.Length; i += stride)
                 {
@@ -335,12 +348,21 @@ namespace SpatialDemand.Mod
                     var members = em.GetBuffer<HouseholdCitizen>(housed[i], true);
                     if (members.Length == 0) continue;
                     int children = 0, happy = 0;
+                    // Their commute as the game last timed it, valued as home choice values it.
+                    double commute = 0;
                     for (int m = 0; m < members.Length; m++)
                     {
-                        if (!em.HasComponent<Citizen>(members[m].m_Citizen)) continue;
-                        var c = em.GetComponentData<Citizen>(members[m].m_Citizen);
+                        var member = members[m].m_Citizen;
+                        if (!em.HasComponent<Citizen>(member)) continue;
+                        var c = em.GetComponentData<Citizen>(member);
                         happy += c.Happiness;
                         if (c.GetAge() == CitizenAge.Child) children++;
+                        if (em.HasComponent<Worker>(member))
+                        {
+                            var worker = em.GetComponentData<Worker>(member);
+                            bool cityService = worker.m_Workplace != Entity.Null && em.Exists(worker.m_Workplace) && !em.HasComponent<Game.Companies.CompanyData>(worker.m_Workplace);
+                            commute += HomeCommute.Trip(worker.m_LastCommuteTime, CommuteTable.HourlyPay(worker.m_Level, cityService, economy), share);
+                        }
                     }
                     if (!qualities.TryGetValue(home, out var q))
                         qualities[home] = q = adapter.Quality(home, em.GetComponentData<PrefabRef>(home).m_Prefab, em.GetComponentData<Building>(home));
@@ -349,7 +371,7 @@ namespace SpatialDemand.Mod
                     double cost = renting.m_Rent + BillsAt(home);
                     costSum += cost;
                     happySum += happy / (double)members.Length;
-                    worthSum += view.Valuation.Total(new HomeSeeker { Income = em.GetComponentData<Household>(housed[i]).m_Income, Size = members.Length }, score, cost);
+                    worthSum += view.Valuation.Total(new HomeSeeker { Income = em.GetComponentData<Household>(housed[i]).m_Income, Size = members.Length }, score, cost, commute);
                     n++;
                 }
                 view.Residents = n;

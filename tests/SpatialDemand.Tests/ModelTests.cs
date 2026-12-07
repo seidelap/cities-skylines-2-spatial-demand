@@ -435,5 +435,107 @@ internal static class ModelTests
             Near(15, MarketLandValue.StartFor(false, 42, null, new[] { 10.0, 20.0 }));
             Near(42, MarketLandValue.StartFor(false, 42, null, new double[0]));
         });
+
+        // Wellbeing from -40 with nothing to spare to +40 at 800 a person, held there,
+        // with a little for every unit spare beyond, as the mod sets it.
+        var market = new HomeValuation { Wellbeing = spare => spare / 10 - 40, StayBonus = 0, TieBreak = 1e-5 };
+        HomeChooser Chooser(double income, int size, double[] scores, double[]? commutes = null, int current = -1, double? outside = null) => new HomeChooser
+        {
+            Seeker = new HomeSeeker { Income = income, Size = size },
+            Places = Enumerable.Range(0, scores.Length).ToArray(),
+            Scores = scores, Bills = new double[scores.Length], Commutes = commutes ?? new double[scores.Length],
+            Current = current, Outside = outside,
+        };
+        test("of two homes otherwise equal the cheaper is chosen, even where wellbeing is at its limit", () =>
+        {
+            var rich = Chooser(100000, 1, new[] { 100.0, 100.0 });
+            Assert.Equal(1, HomeAuction.Choose(market, rich, new[] { 1000.0, 999.0 }, out _, out _));
+            Assert.Equal(0, HomeAuction.Choose(market, rich, new[] { 999.0, 1000.0 }, out _, out _));
+            var modest = Chooser(1000, 2, new[] { 100.0, 100.0 });
+            Assert.Equal(1, HomeAuction.Choose(market, modest, new[] { 300.0, 299.0 }, out _, out _));
+        });
+        test("getting to work counts as money, valued as job choice values it", () =>
+        {
+            // An hour each way at 10 an hour, half the pay counted, costs twice the time: 20.
+            Near(20, HomeCommute.Trip(262144.0 / 1440, 10, 0.5), 1e-9);
+            // Two homes scoring the same: 500 rent with no commute leaves more than 300 rent and a 300 commute.
+            var worker = Chooser(2000, 1, new[] { 100.0, 100.0 }, new[] { 0.0, 300.0 });
+            Assert.Equal(0, HomeAuction.Choose(market, worker, new[] { 500.0, 300.0 }, out _, out _));
+            Assert.Equal(1, HomeAuction.Choose(market, worker, new[] { 500.0, 150.0 }, out _, out _));
+        });
+        test("the household that would pay most gets the best street, at what the next would pay", () =>
+        {
+            // A good street (score 100, one home) and a plain one (score 0, two homes).
+            // Above the plain street, the good one is worth up to 300 to the richest (whose
+            // wellbeing is held at its limit there), 200 to the couple, 100 to the poorest.
+            var choosers = new[]
+            {
+                Chooser(1000, 1, new[] { 100.0, 0.0 }),
+                Chooser(1200, 2, new[] { 100.0, 0.0 }),
+                Chooser(400, 1, new[] { 100.0, 0.0 }),
+            };
+            var result = HomeAuction.Run(market, choosers, new[] { 0.0, 0.0 }, new[] { 1.0, 2.0 });
+            Assert.True(result.Settled);
+            Assert.Equal(1, result.OverAtStart);
+            Assert.Equal(0, result.Choices[0]);
+            Assert.Equal(1, result.Choices[1]);
+            Assert.Equal(1, result.Choices[2]);
+            Near(200, result.Rents[0], 0.1);
+            Near(0, result.Rents[1]);
+        });
+        test("a household counts once, however many streets it would rather live on", () =>
+        {
+            var one = new[] { Chooser(5000, 1, new[] { 100.0, 90.0, 80.0 }) };
+            var result = HomeAuction.Run(market, one, new[] { 10.0, 10.0, 10.0 }, new[] { 1.0, 1.0, 1.0 });
+            Assert.True(result.Settled);
+            Assert.Equal(0, result.OverAtStart);
+            Assert.True(result.Rents.All(r => r == 10.0));
+        });
+        test("leaving the city limits what a household pays, and it leaves when outbid", () =>
+        {
+            // Worth 500 below a rent of 200, then 10 less for every 1 more rent.
+            var a = Chooser(1000, 1, new[] { 100.0 }, outside: 300);   // would pay up to 400
+            var b = Chooser(1000, 1, new[] { 100.0 }, outside: 450);   // up to 250
+            var result = HomeAuction.Run(market, new[] { a, b }, new[] { 0.0 }, new[] { 1.0 });
+            Assert.True(result.Settled);
+            Near(250, result.Rents[0], 0.1);
+            Assert.Equal(0, result.Choices[0]);
+            Assert.Equal(-1, result.Choices[1]);
+        });
+        test("the home a household has counts its reluctance to move", () =>
+        {
+            var stays = new HomeValuation { Wellbeing = spare => spare / 10 - 40, StayBonus = 20, TieBreak = 1e-5 };
+            var tenant = Chooser(1000, 1, new[] { 0.0, 15.0, 25.0 }, current: 0);
+            Assert.Equal(0, HomeAuction.Choose(stays, tenant, new[] { 100.0, 100.0, 1000.0 }, out _, out _));
+            Assert.Equal(2, HomeAuction.Choose(stays, tenant, new[] { 100.0, 100.0, 100.0 }, out _, out _));
+            // Its own home is not given up for one it cannot afford.
+            Assert.Equal(0, HomeAuction.Choose(stays, tenant, new[] { 100.0, 100.0, 1000.0 }, out _, out _));
+        });
+        test("a household keeps its best places and its own home, and chooses the same among them", () =>
+        {
+            var tenant = Chooser(1000, 1, new[] { 0.0, 50.0, 10.0, 40.0, 30.0 }, current: 0);
+            var rents = new[] { 100.0, 100.0, 100.0, 100.0, 2000.0 };
+            var kept = HomeAuction.Kept(market, tenant, rents, 2);
+            Assert.Equal(3, kept.Places.Length);
+            Assert.True(kept.Places.Contains(0) && kept.Places.Contains(1) && kept.Places.Contains(3));
+            Assert.Equal(0, kept.Places[kept.Current]);
+            Assert.Equal(tenant.Places[HomeAuction.Choose(market, tenant, rents, out _, out _)], kept.Places[HomeAuction.Choose(market, kept, rents, out _, out _)]);
+        });
+        test("the auction a round at a time ends where it does in one go", () =>
+        {
+            var choosers = new[]
+            {
+                Chooser(1000, 1, new[] { 100.0, 0.0 }),
+                Chooser(1200, 2, new[] { 100.0, 0.0 }),
+                Chooser(400, 1, new[] { 100.0, 0.0 }),
+            };
+            var whole = HomeAuction.Run(market, choosers, new[] { 0.0, 0.0 }, new[] { 1.0, 2.0 });
+            var stepped = new HomeAuction.Market(market, choosers, new[] { 0.0, 0.0 }, new[] { 1.0, 2.0 });
+            int rounds = 0;
+            while (!stepped.Done && rounds++ < 100) stepped.Round();
+            Assert.True(stepped.Result.Settled);
+            Near(whole.Rents[0], stepped.Result.Rents[0], 1e-9);
+            Assert.Equal(whole.Rounds, stepped.Result.Rounds);
+        });
     }
 }

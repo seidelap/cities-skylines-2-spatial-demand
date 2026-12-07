@@ -106,7 +106,9 @@ namespace SpatialDemand.Mod
         private struct ManyAsked { public HomeKey Key; public List<Entity> Places; public float Cost; public uint Frame; public bool Together; }
         private readonly Dictionary<HomeKey, (HashSet<Entity> Places, float Cost)> wantedTogether = new Dictionary<HomeKey, (HashSet<Entity>, float)>();
         private readonly HashSet<HomeKey> togetherAsked = new HashSet<HomeKey>();
-        private const int MaxWaitingMany = 64, MaxAskedManyPerUpdate = 16, MaxResults = 512;
+        // A search from a workplace to every home street returns a result for each lane in
+        // front of each home: a few for every street, and a large city has thousands.
+        private const int MaxWaitingMany = 64, MaxAskedManyPerUpdate = 16, MaxResults = 65536;
         // How far a person's search may spread at most: two hours one way, in the game's
         // time units (182 of them an hour). In the search's own cost that is about 1.7 for
         // each unit, measured on Granit. A search stops there instead of covering the
@@ -143,8 +145,10 @@ namespace SpatialDemand.Mod
         private long asked, answered, none, gaveUp, waitFrames;
         private uint lastSummary;
 
-        // Whether anything uses it: it asks the game for nothing otherwise.
-        private static bool Wanted_ => Mod.Settings != null && Mod.Settings.JobChoice != SpatialDemand.Core.CapabilityMode.Off;
+        // Whether anything uses it: it asks the game for nothing otherwise. Job choice,
+        // home choice and the market land value check (through the commute table) do.
+        private static bool Wanted_ => Mod.Settings != null && (Mod.Settings.JobChoice != SpatialDemand.Core.CapabilityMode.Off ||
+            Mod.Settings.HomeChoice != SpatialDemand.Core.CapabilityMode.Off || Mod.Settings.MarketLandValue != SpatialDemand.Core.CapabilityMode.Off);
 
         public int Known => known.Count;
         public int Waiting => waiting.Count + inLine.Count;
@@ -243,7 +247,7 @@ namespace SpatialDemand.Mod
             try { Work(); }
             catch (Exception error)
             {
-                Mod.Log.Error(error, "travel times stopped; job choice sees no travel times");
+                Mod.Log.Error(error, "travel times stopped; job choice, home choice and the land value check see no travel times");
                 Enabled = false;
             }
             finally { Timing.Stop("travel times", started); }

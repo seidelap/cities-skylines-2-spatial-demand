@@ -11,11 +11,12 @@ nearby, instead of to citywide demand bars.
 - [In-game checks](docs/in-game-checks.md): what has been tried in the game.
 - [References](docs/references.md): where claims about the game come from.
 
-**Status: version 0.17.0, a test build.** Five capabilities and two displays are built
+**Status: version 0.19.0, a test build.** Five capabilities and two displays are built
 and have been run in the game (1.7.0f1) on a small city: business type by site, market
 land value, construction by fill price, site-led company entry and outside trade
 prices, with a demand display and a map view. Two more are new in 0.17 and not yet
-tuned: business move-out by fit and job choice by pay and commute. Local wages is experimental. Everything
+tuned: business move-out by fit and job choice by pay and commute. Home choice by
+score, rent and commute is new in 0.19 and not yet run in the game. Local wages is experimental. Everything
 is Off by default. What each version did in the game is in the
 [in-game checks](docs/in-game-checks.md). 0.16 is the first version run on a large
 city (the game's benchmark city, 106,000 people, and a downloaded city of 200,000), for up to an hour at a time; the mod's own

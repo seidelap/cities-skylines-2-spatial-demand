@@ -29,6 +29,9 @@ namespace SpatialDemand.Mod
 
             // Shared service that has to watch the game: recent home seekers.
             updateSystem.UpdateBefore<SeekerRecorder, HouseholdFindPropertySystem>(SystemUpdatePhase.GameSimulation);
+            // Capability: home choice, just before the game's own home search (after the recorder has seen the seekers).
+            updateSystem.UpdateBefore<HomeChoiceSystem, HouseholdFindPropertySystem>(SystemUpdatePhase.GameSimulation);
+            updateSystem.UpdateAfter<HomeChoiceSystem, SeekerRecorder>(SystemUpdatePhase.GameSimulation);
             // Capability: business type by site, just before each sector's own search.
             updateSystem.UpdateBefore<BusinessSitesSystem, CommercialFindPropertySystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateBefore<BusinessSitesIndustrialPass, IndustrialFindPropertySystem>(SystemUpdatePhase.GameSimulation);
@@ -68,7 +71,7 @@ namespace SpatialDemand.Mod
             updateSystem.UpdateAt<SiteRecordsDiagnosticSystem>(SystemUpdatePhase.GameSimulation);
 
             var s = Settings;
-            Log.Info($"Spatial Demand 0.18.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, " +
+            Log.Info($"Spatial Demand 0.19.0: local demand model. Business sites {s.BusinessSites}, market land value {s.MarketLandValue}, home choice {s.HomeChoice}, " +
                      $"construction {s.Construction} (ignore bars {s.ConstructionIgnoresCitywideDemand}), demand display {s.DemandDisplay}, " +
                      $"company entry {s.CompanyEntry}, company exit {s.CompanyExit}, job choice {s.JobChoice}, trade prices {s.TradePrices}, local wages {s.LocalWages} (experimental), local demand view {s.LocalDemandView}, site records {s.SiteRecords}, prediction check {s.PredictionCheck}.");
         }

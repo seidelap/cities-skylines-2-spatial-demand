@@ -42,6 +42,9 @@ from the source snapshot in [references](references.md), not the current game.
 - **Version 0.18 has each household bid on every home it would rather have, and
   spreads the heavy checks over many updates as the game does.** See "Built in
   0.18" below.
+- **Version 0.19 prices homes by an auction among the city's households, adds home
+  choice, and counts the commute in what a home is worth.** Choosing a home and
+  pricing one use the same figure and the same rule. See "Built in 0.19" below.
 - **Review fixes (version 0.8.1)** came from a read of the whole mod against the game's
   source. Systems live for the whole game session, so every capability and service
   now forgets the loaded city before another save loads. See
@@ -84,6 +87,8 @@ not scheduled and never write to the game.
 | Seeker recorder (mod) | Remembers every household that looked for a home over a recent window, including those that left without one. Reads completed searches just before the game's home search uses them, and never changes them | Move-in projection | Household size, income, workplace |
 | Move-in projection (core) | Households take, in turn, the best-scoring home they can afford among free units, units under construction and the proposal | Fill price, market land value | Seeker recorder, home score adapter, site records |
 | Fill price (core) | The highest rent at which a proposed building still fills | Construction, market land value | Move-in projection; for business premises, the margin from nearby averaging |
+| Commute table (mod) | For a workplace, the time to work from every street with homes: one route search from the workplace to a home on each street, shared by workplaces on one street | Home choice, market land value | Travel times service |
+| Home auction (core) | Each household takes the place worth most to it, counting staying and leaving; a place wanted by more households than it has homes goes up until it is not | Home choice, market land value | Home valuation |
 
 ### Capabilities
 
@@ -93,6 +98,7 @@ not scheduled and never write to the game.
 | Market land value | Off / Observe / Apply | Alongside the game's land value update; steps about once a game day | Holds one value per street segment and steps it. Apply writes it to the game, takes those segments out of the game's update, and sets the lot-ranking weights | Hands segments back to the game's formula; restores the weights |
 | Construction by fill price | Off / Observe / Apply, plus a separate switch to ignore the citywide demand bars | Every frame, just before the game creates buildings from proposals; the bypass pair runs around the zone spawner | Judges each proposed building by its fill price against the floor. Apply deletes rejected proposals | The fast-spawn flag; stops rejecting |
 | Demand display | Off / On | The game's interface update | Shows where a profitable fill price exists | Nothing |
+| Home choice | Off / Observe / Apply | Every 16 frames, just before the game's home search | For each household with a home that starts looking, chooses among every free home, its own and leaving. Apply submits the rent request or has it leave, and turns off its own search | Nothing; the game's search takes over |
 
 ### Mechanics to copy from earlier code
 
@@ -438,6 +444,47 @@ how they combine.
   A save made with the mod still loads without it: the game skips the data of a
   system it does not have. Only the diagnostics' tracking and the list of companies
   being kept waiting for a site still start again on a load.
+
+### Built in 0.19
+
+New setting: home choice (Off / Observe / Apply).
+
+- **One figure for choosing a home and for pricing one.** What a home is worth to a
+  household is the game's home score plus ten times the game's wellbeing for what
+  its income leaves each member after rent, the home's bills and the commute. Where
+  the wellbeing curve is flat or held at its limit, more money left still counts a
+  little (job choice's tie-break), so of two homes otherwise equal the cheaper always
+  wins. Home choice decides with it, and the land value check prices with it.
+- **The commute counts, from the game's own route searches.** Each worker's trip is
+  valued as job choice values it: time at half the job's hourly pay, growing with
+  the square of the time beyond an hour. The times come from one search a work
+  street, from the workplace to a home on every street with homes, at the morning
+  rush, kept for half a day; with and without a car. A street not reached within
+  two hours counts as two and a half. Before, no commute was counted: the game's
+  own score has only the household's commute now, the same for every home.
+- **Homes are priced by an auction, sitting tenants included.** About 3,000
+  residents take part, at least one from each street with any, each standing for an
+  equal share of its own street's residents, so each street starts as full as it
+  is; up to 300 households with no home stand for those. Each weighs the 24 home
+  streets worth most to it at the rents now, its own, and leaving. A street wanted
+  by more households than it has homes goes up to the most its marginal household
+  would pay rather than take its next choice; rounds repeat until no street is over,
+  40 at most, one an update. The most a household pays is what makes it no better
+  off than its next choice, so the richest take the best streets at the price of
+  the next household down, and are counted once. A street the auction raised goes
+  half the way there as a ratio of rents, as before.
+- **Households that sit out keep their homes:** supported households, and ones
+  whose commute is not known yet. Their homes are taken off what the street offers.
+- **Home choice takes a household with a home as it starts to look,** just before
+  the game's search, and compares every free home at its asking rent, its own at its
+  rent, and leaving the city, by the same rule: the best wins, staying counts the
+  reluctance to move, and leaving wins where the household would be happier outside
+  (by the happiness at which the game's demand counts the city neutral). Households
+  with no home, supported households and ones whose commute is not known yet are
+  left to the game. Observe logs what households would do and, later, what the game
+  had them do.
+- **The residents' average worth counts their commute,** as the game last timed it,
+  so a household with no home is weighed against residents on the same terms.
 
 ### Built in 0.18
 
