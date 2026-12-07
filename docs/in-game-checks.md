@@ -1008,6 +1008,37 @@ new capabilities on Observe, then about 50 minutes over two runs on Apply.
   the remote desktop the bulldozer twice aimed at the cargo harbour instead of the
   office chosen, so nothing was demolished.
 
+## Version 0.18.0 — every household bids on every home it prefers
+
+7 December, game 1.7.0f1, revision `4ff94c4`, `SpatialDemand.dll` SHA256
+`52BE11DC…`, Granit (213,000 people), every capability on Apply, land value checked
+16 times a day. Two checks, about 15 minutes; stopped before the third.
+
+- **Every household outbid every street's rent many times over.** 4,800 seekers in
+  16 groups (each standing for about 19 of 90,115 households) made 3.3 million bids,
+  covering all 1,432 full home streets. On every street the Nth highest bid was 8 to
+  1,613 times the rent, the middle one 170. The street with most bidders had 2
+  homes and 61,148 households bidding.
+- **Why:** a bid is the rent at which the home stops beating what the household has
+  now. The game's money term in a home's worth is held between -40 and 40
+  wellbeing (±400 score points), less than the score gap between most streets, so
+  for most bids no rent short of the household's whole income closes the gap. The
+  same richest households are then the top N bidders on every street, though each
+  can live in only one home.
+- **Rents shot up and the gap barely closed:** at the second check the middle Nth
+  bid was still 13.9 times the rent (√170 is 13.0, the step alone). The average
+  land value on built streets rose from 1,198 to 3,944, and the typical home from
+  305 to 617 a day. The next check would have moved rents toward incomes.
+- **The spread check was still slow:** 17 to 19 s over 50 updates. The household
+  bids took 1.1 s an update, the longest 1,316 ms: 300 seekers against 1,432
+  streets each. The other stages took at most 84 ms an update, apart from finding
+  the full streets and the business bids at 324 ms once. Elsewhere the longest updates were business sites 318 ms,
+  company exit 289 ms (its first sixteenth, which reads the business book) and the
+  business book's reading of companies 241 ms. The mod's work in all was 8.9% of
+  the time.
+- **Company exit by sixteenths worked:** 12 companies judged by fit, 3 by the
+  game's limit, 2 moved out in the first stretch.
+
 ## For every capability that is added
 
 1. **Off:** the game behaves as without the mod. The log shows no work.
